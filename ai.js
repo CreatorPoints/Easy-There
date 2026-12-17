@@ -201,27 +201,6 @@
         }
     }
 
-    function getStoredSlackData() {
-        try {
-            const raw = localStorage.getItem("easy_there_slack_data");
-            if (raw) return JSON.parse(raw);
-        } catch (e) {}
-        return null;
-    }
-
-    function getStoredMailData() {
-        if (localStorage.getItem("easy_there_mail_disconnected") === "true") {
-            return null;
-        }
-        try {
-            const raw = localStorage.getItem("easy_there_mail_data");
-            if (raw) return JSON.parse(raw);
-        } catch (e) {}
-        return {
-            token: "th_apk_live_3cN2XKOQW1PVXnF8r0FVyFaRUGn4dK10w4rq"
-        };
-    }
-
     function updateSearchToggleUI() {
         if (!searchToggleBtn) return;
         if (isWebSearchEnabled) {
@@ -1244,9 +1223,6 @@
                 memories: memories,
                 webSearch: isWebSearchEnabled,
                 githubData: getStoredGitHubData(),
-                slackConnected: Boolean(getStoredSlackData() && getStoredSlackData().token),
-                slackData: getStoredSlackData(),
-                mailData: getStoredMailData(),
                 file: fileToSend ? {
                     name: fileToSend.name,
                     size: fileToSend.size,
@@ -1366,9 +1342,12 @@
                     actionBadgeText = `Added To-Do: "${doneData.action.text}"`;
                 } else if (doneData.action.type === "create_project" && doneData.action.title) {
                     const projects = getProjects();
+                    const cleanTitle = doneData.action.title.trim();
+                    const slug = cleanTitle.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-_]/g, "").replace(/-+/g, "-").replace(/^-|-$/g, "") || "project";
                     const newProj = {
                         id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-                        title: doneData.action.title.trim(),
+                        slug: slug,
+                        title: cleanTitle,
                         description: (doneData.action.description || "").trim(),
                         color: "default",
                         createdAt: new Date().toISOString(),
@@ -1382,32 +1361,6 @@
                         window.EasyThereFirebase.syncProjectsToCloud(projects);
                     }
                     actionBadgeText = `Created Project: "${doneData.action.title}"`;
-                } else if (doneData.action.type === "slack_message" && doneData.action.text) {
-                    const slackData = getStoredSlackData();
-                    if (slackData && slackData.token && slackData.channelId) {
-                        try {
-                            const slackRes = await fetch("/api/slack", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                    action: "send_message",
-                                    token: slackData.token,
-                                    channelId: slackData.channelId,
-                                    text: doneData.action.text
-                                })
-                            });
-                            const slackResData = await slackRes.json();
-                            if (slackRes.ok && slackResData.ok) {
-                                actionBadgeText = `Sent update to Slack (${slackData.channel || 'channel'})`;
-                            } else {
-                                actionBadgeText = "Failed to post to Slack API";
-                            }
-                        } catch (e) {
-                            actionBadgeText = "Failed to post to Slack API";
-                        }
-                    } else {
-                        actionBadgeText = "Slack not connected in Integrations";
-                    }
                 }
             }
 

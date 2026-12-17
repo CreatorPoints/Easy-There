@@ -103,56 +103,6 @@
                             <div id="github-repos-preview" class="github-repos-preview hidden"></div>
                         </div>
                     </div>
-                    <div class="integration-card" id="slack-card">
-                        <div class="integration-header">
-                            <div class="integration-info">
-                                <h2>Slack</h2>
-                                <p class="integration-desc">Connect Slack via Bot User OAuth Token to live-fetch channel topic, pinned announcements, recent messages, and post updates.</p>
-                            </div>
-                            <span id="slack-status-badge" class="status-badge disconnected">Disconnected</span>
-                        </div>
-                        <div class="integration-body">
-                            <form id="slack-token-form" class="integration-form">
-                                <div class="integration-field-block">
-                                    <label for="slack-token-input" class="integration-label">Slack Bot User OAuth Token</label>
-                                    <input type="password" id="slack-token-input" class="integration-input" required autocomplete="off" aria-label="Slack Bot Token">
-                                </div>
-                                <div class="integration-field-block">
-                                    <label for="slack-channel-id-input" class="integration-label">Channel ID (Right-click channel in Slack &gt; Copy link)</label>
-                                    <input type="text" id="slack-channel-id-input" class="integration-input" required autocomplete="off" aria-label="Slack Channel ID">
-                                </div>
-                                <div class="integration-actions" style="margin-top: 8px;">
-                                    <button type="submit" id="slack-token-submit-btn" class="primary-btn">Connect &amp; Fetch Channel Details</button>
-                                    <button type="button" id="slack-token-disconnect-btn" class="secondary-btn hidden">Disconnect</button>
-                                </div>
-                            </form>
-                            <p id="slack-feedback" class="feedback-msg"></p>
-                            <div id="slack-channel-details" class="slack-channel-card hidden"></div>
-                        </div>
-                    </div>
-                    <div class="integration-card" id="mail-card">
-                        <div class="integration-header">
-                            <div class="integration-info">
-                                <h2>Hack Club Mail</h2>
-                                <p class="integration-desc">Connect Hack Club Mail (Theseus) to track physical mail, letters, stickers, and warehouse packages.</p>
-                            </div>
-                            <span id="mail-status-badge" class="status-badge disconnected">Disconnected</span>
-                        </div>
-                        <div class="integration-body">
-                            <form id="mail-token-form" class="integration-form">
-                                <div class="integration-field-block">
-                                    <label for="mail-token-input" class="integration-label">Hack Club Mail API Key</label>
-                                    <input type="password" id="mail-token-input" class="integration-input" required autocomplete="off" aria-label="Hack Club Mail API Key" value="th_apk_live_3cN2XKOQW1PVXnF8r0FVyFaRUGn4dK10w4rq">
-                                </div>
-                                <div class="integration-actions" style="margin-top: 8px;">
-                                    <button type="submit" id="mail-token-submit-btn" class="primary-btn">Connect &amp; Fetch Mail</button>
-                                    <button type="button" id="mail-token-disconnect-btn" class="secondary-btn hidden">Disconnect</button>
-                                </div>
-                            </form>
-                            <p id="mail-feedback" class="feedback-msg"></p>
-                            <div id="mail-details-preview" class="mail-details-preview hidden"></div>
-                        </div>
-                    </div>
                 </div>
             </main>
         </div>
