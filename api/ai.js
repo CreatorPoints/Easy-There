@@ -145,10 +145,17 @@ module.exports = async function handler(req, res) {
         if (!Array.isArray(list) || list.length === 0) return 'None.';
         return list.slice(0, 10).map(p => {
             const title = p.title || p.name || 'Untitled';
+            const meta = [
+                p.status || 'active',
+                `${p.priority || 'medium'} priority`,
+                p.dueDate ? `due ${p.dueDate}` : null,
+                Array.isArray(p.tags) && p.tags.length > 0 ? `tags: ${p.tags.join(', ')}` : null
+            ].filter(Boolean).join(' | ');
             const desc = p.description ? ` (${p.description})` : '';
             const tasks = Array.isArray(p.tasks) ? p.tasks : [];
-            const taskStr = tasks.length > 0 ? ` [Tasks: ${tasks.map(t => `${t.completed ? '[x]' : '[ ]'} ${t.text}`).join(', ')}]` : '';
-            return `${title}${desc}${taskStr}`;
+            const taskStr = tasks.length > 0 ? ` [Tasks: ${tasks.map(t => `${t.completed || t.status === 'done' ? '[x]' : (t.status === 'in_progress' ? '[~]' : '[ ]')} ${t.text}${t.dueDate ? ` (due ${t.dueDate})` : ''}`).join(', ')}]` : '';
+            const notesSnippet = p.notes && typeof p.notes === 'string' && p.notes.trim() ? ` [Notes: ${p.notes.trim().slice(0, 300)}]` : '';
+            return `${title} [${meta}]${desc}${taskStr}${notesSnippet}`;
         }).join('\n');
     }
 
