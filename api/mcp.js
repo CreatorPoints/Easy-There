@@ -301,28 +301,72 @@ const TOOLS = [
     },
     {
         name: 'create_project',
-        description: 'Create a new project with a dedicated /projects/<slug> page.',
+        description: 'Create a new project with a dedicated /projects/<slug> page, status, priority, deadline, tags, and Markdown notes.',
         inputSchema: {
             type: 'object',
             properties: {
                 title: { type: 'string' },
                 description: { type: 'string' },
                 dueDate: { type: 'string', description: 'Optional YYYY-MM-DD target date' },
-                color: { type: 'string', enum: ['default', 'blue', 'green', 'purple', 'coral'] }
+                color: { type: 'string', enum: ['default', 'blue', 'green', 'purple', 'coral'] },
+                status: { type: 'string', enum: ['planning', 'active', 'paused', 'completed'] },
+                priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+                tags: { type: 'array', items: { type: 'string' } },
+                notes: { type: 'string', description: 'Optional Markdown notes' }
             },
             required: ['title']
         }
     },
     {
-        name: 'add_project_task',
-        description: 'Add a task inside a project (matched by slug, id, or title).',
+        name: 'update_project',
+        description: 'Update a project properties (status, priority, dueDate, color, tags, title, description) or Markdown notes.',
         inputSchema: {
             type: 'object',
             properties: {
                 project: { type: 'string', description: 'Project slug, id, or title' },
-                text: { type: 'string', description: 'Task text' }
+                title: { type: 'string' },
+                description: { type: 'string' },
+                dueDate: { type: 'string', description: 'YYYY-MM-DD or empty string to clear' },
+                color: { type: 'string', enum: ['default', 'blue', 'green', 'purple', 'coral'] },
+                status: { type: 'string', enum: ['planning', 'active', 'paused', 'completed'] },
+                priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+                tags: { type: 'array', items: { type: 'string' } },
+                notes: { type: 'string', description: 'Replace full Markdown notes' },
+                appendNotes: { type: 'string', description: 'Append text to existing Markdown notes' }
+            },
+            required: ['project']
+        }
+    },
+    {
+        name: 'add_project_task',
+        description: 'Add a task inside a project (matched by slug, id, or title) with optional priority, status, and deadline.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                project: { type: 'string', description: 'Project slug, id, or title' },
+                text: { type: 'string', description: 'Task text' },
+                priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+                status: { type: 'string', enum: ['todo', 'in_progress', 'done'] },
+                dueDate: { type: 'string', description: 'Optional YYYY-MM-DD deadline' }
             },
             required: ['project', 'text']
+        }
+    },
+    {
+        name: 'update_project_task',
+        description: 'Update a task inside a project (text, status, completed, priority, dueDate).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                project: { type: 'string', description: 'Project slug, id, or title' },
+                task: { type: 'string', description: 'Task id or text match' },
+                text: { type: 'string' },
+                status: { type: 'string', enum: ['todo', 'in_progress', 'done'] },
+                completed: { type: 'boolean' },
+                priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+                dueDate: { type: 'string', description: 'YYYY-MM-DD or empty string to clear' }
+            },
+            required: ['project', 'task']
         }
     },
     {
@@ -490,6 +534,10 @@ async function executeTool(name, args, ctx) {
                 description: p.description || '',
                 dueDate: p.dueDate || '',
                 color: p.color || 'default',
+                status: p.status || 'active',
+                priority: p.priority || 'medium',
+                tags: Array.isArray(p.tags) ? p.tags : [],
+                notes: typeof p.notes === 'string' ? p.notes : '',
                 tasks: Array.isArray(p.tasks) ? p.tasks : []
             }))
         };
@@ -499,7 +547,12 @@ async function executeTool(name, args, ctx) {
         const title = String(args.title || '').trim().slice(0, 120);
         if (!title) throw new Error('Project title is required');
         const allowedColors = new Set(['default', 'blue', 'green', 'purple', 'coral']);
+        const allowedStatuses = new Set(['planning', 'active', 'paused', 'completed']);
+        const allowedPriorities = new Set(['low', 'medium', 'high']);
         const color = allowedColors.has(args.color) ? args.color : 'default';
+        const status = allowedStatuses.has(args.status) ? args.status : 'active';
+        const priority = allowedPriorities.has(args.priority) ? args.priority : 'medium';
+        const tags = Array.isArray(args.tags) ? args.tags.map(t => String(t).trim().slice(0, 32)).filter(Boolean) : [];
         const slug = createUniqueSlug(title, projects);
         const newProject = {
             id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -508,6 +561,10 @@ async function executeTool(name, args, ctx) {
             description: String(args.description || '').trim().slice(0, 2000),
             dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(args.dueDate || '')) ? String(args.dueDate) : '',
             color,
+            status,
+            priority,
+            tags,
+            notes: typeof args.notes === 'string' ? args.notes.slice(0, 20000) : '',
             createdAt: new Date().toISOString(),
             tasks: []
         };
@@ -516,20 +573,88 @@ async function executeTool(name, args, ctx) {
         return { ok: true, project: newProject, url: `/projects/${slug}` };
     }
 
+    if (name === 'update_project') {
+        const project = findProject(projects, args.project);
+        if (!project) throw new Error('Project not found');
+        const allowedColors = new Set(['default', 'blue', 'green', 'purple', 'coral']);
+        const allowedStatuses = new Set(['planning', 'active', 'paused', 'completed']);
+        const allowedPriorities = new Set(['low', 'medium', 'high']);
+        if (typeof args.title === 'string' && args.title.trim()) {
+            const nextTitle = args.title.trim().slice(0, 120);
+            project.title = nextTitle;
+            const others = projects.filter(p => p !== project);
+            project.slug = createUniqueSlug(nextTitle, others);
+        }
+        if (typeof args.description === 'string') {
+            project.description = args.description.trim().slice(0, 2000);
+        }
+        if (typeof args.dueDate === 'string') {
+            project.dueDate = /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate) ? args.dueDate : '';
+        }
+        if (allowedColors.has(args.color)) project.color = args.color;
+        if (allowedStatuses.has(args.status)) project.status = args.status;
+        if (allowedPriorities.has(args.priority)) project.priority = args.priority;
+        if (Array.isArray(args.tags)) {
+            project.tags = args.tags.map(t => String(t).trim().slice(0, 32)).filter(Boolean);
+        }
+        if (typeof args.notes === 'string') {
+            project.notes = args.notes.slice(0, 20000);
+        } else if (typeof args.appendNotes === 'string' && args.appendNotes.trim()) {
+            const existing = typeof project.notes === 'string' ? project.notes : '';
+            project.notes = (existing ? `${existing}\n\n${args.appendNotes}` : args.appendNotes).slice(0, 20000);
+        }
+        await patchUserFields(projectId, accessToken, uid, { projects });
+        return { ok: true, project, url: `/projects/${getProjectSlug(project)}` };
+    }
+
     if (name === 'add_project_task') {
         const project = findProject(projects, args.project);
         if (!project) throw new Error('Project not found');
         const text = String(args.text || '').trim().slice(0, 500);
         if (!text) throw new Error('Task text is required');
         if (!Array.isArray(project.tasks)) project.tasks = [];
+        const status = ['todo', 'in_progress', 'done'].includes(args.status) ? args.status : 'todo';
+        const priority = ['low', 'medium', 'high'].includes(args.priority) ? args.priority : 'medium';
+        const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(String(args.dueDate || '')) ? String(args.dueDate) : '';
         const newTask = {
             id: `task_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
             text,
-            completed: false
+            status,
+            completed: status === 'done',
+            priority,
+            dueDate
         };
         project.tasks.push(newTask);
         await patchUserFields(projectId, accessToken, uid, { projects });
         return { ok: true, projectSlug: getProjectSlug(project), task: newTask };
+    }
+
+    if (name === 'update_project_task') {
+        const project = findProject(projects, args.project);
+        if (!project) throw new Error('Project not found');
+        const taskList = Array.isArray(project.tasks) ? project.tasks : [];
+        const q = String(args.task || '').trim().toLowerCase();
+        const task = taskList.find(t => t.id === args.task || String(t.text || '').toLowerCase() === q) ||
+            taskList.find(t => String(t.text || '').toLowerCase().includes(q));
+        if (!task) throw new Error('Project task not found');
+        if (typeof args.text === 'string' && args.text.trim()) {
+            task.text = args.text.trim().slice(0, 500);
+        }
+        if (['todo', 'in_progress', 'done'].includes(args.status)) {
+            task.status = args.status;
+            task.completed = args.status === 'done';
+        } else if (typeof args.completed === 'boolean') {
+            task.completed = args.completed;
+            task.status = args.completed ? 'done' : 'todo';
+        }
+        if (['low', 'medium', 'high'].includes(args.priority)) {
+            task.priority = args.priority;
+        }
+        if (typeof args.dueDate === 'string') {
+            task.dueDate = /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate) ? args.dueDate : '';
+        }
+        await patchUserFields(projectId, accessToken, uid, { projects });
+        return { ok: true, projectSlug: getProjectSlug(project), task };
     }
 
     if (name === 'toggle_project_task') {
@@ -540,7 +665,9 @@ async function executeTool(name, args, ctx) {
         const task = taskList.find(t => t.id === args.task || String(t.text || '').toLowerCase() === q) ||
             taskList.find(t => String(t.text || '').toLowerCase().includes(q));
         if (!task) throw new Error('Project task not found');
-        task.completed = typeof args.completed === 'boolean' ? args.completed : !Boolean(task.completed);
+        const nextCompleted = typeof args.completed === 'boolean' ? args.completed : !Boolean(task.completed);
+        task.completed = nextCompleted;
+        task.status = nextCompleted ? 'done' : 'todo';
         await patchUserFields(projectId, accessToken, uid, { projects });
         return { ok: true, projectSlug: getProjectSlug(project), task };
     }

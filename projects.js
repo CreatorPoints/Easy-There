@@ -80,7 +80,12 @@
     function loadProjects() {
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
-            return raw ? JSON.parse(raw) : [];
+            const list = raw ? JSON.parse(raw) : [];
+            if (!Array.isArray(list)) return [];
+            if (window.EasyThereProjectWorkspace && window.EasyThereProjectWorkspace.normalizeProject) {
+                return list.map(window.EasyThereProjectWorkspace.normalizeProject);
+            }
+            return list;
         } catch (e) {
             return [];
         }
@@ -330,6 +335,20 @@
             titleGroup.appendChild(createDueBadgeElement(project.dueDate));
         }
 
+        if (project.status && project.status !== "active") {
+            const stBadge = document.createElement("span");
+            stBadge.className = `pw-overview-badge status-${project.status}`;
+            stBadge.textContent = project.status;
+            titleGroup.appendChild(stBadge);
+        }
+
+        if (project.priority === "high") {
+            const prBadge = document.createElement("span");
+            prBadge.className = "pw-overview-badge prio-high";
+            prBadge.textContent = "high";
+            titleGroup.appendChild(prBadge);
+        }
+
         const headerActions = document.createElement("div");
         headerActions.className = "project-card-actions";
 
@@ -415,96 +434,27 @@
     function renderProjectDetail(slug) {
         if (overviewViewEl) overviewViewEl.classList.add("hidden");
         if (!detailViewEl) return;
-        detailViewEl.classList.remove("hidden");
-        detailViewEl.innerHTML = "";
-
-        const project = projects.find(function(p) {
-            return getProjectSlug(p) === slug;
-        });
-
-        const topBar = document.createElement("div");
-        topBar.className = "project-detail-topbar";
-
-        const backLink = document.createElement("a");
-        backLink.href = "/projects";
-        backLink.className = "project-back-link";
-        backLink.innerHTML = `
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="19" y1="12" x2="5" y2="12"></line>
-                <polyline points="12 19 5 12 12 5"></polyline>
-            </svg>
-            <span>All Projects</span>
-        `;
-        bindSpaLink(backLink, "/projects");
-        topBar.appendChild(backLink);
-
-        if (!project) {
-            document.title = "Project Not Found - Easy There";
-            detailViewEl.appendChild(topBar);
-            const notFound = document.createElement("div");
-            notFound.className = "projects-empty";
-            notFound.innerHTML = `
-                <div class="projects-empty-title">Project not found</div>
-                <div class="projects-empty-subtitle">No project exists at /projects/${escapeHtml(slug)}.</div>
-            `;
-            detailViewEl.appendChild(notFound);
-            return;
-        }
-
-        document.title = `${project.title} - Easy There`;
-
-        const deleteBtn = document.createElement("button");
-        deleteBtn.type = "button";
-        deleteBtn.className = "secondary-btn small-btn";
-        deleteBtn.textContent = "Delete Project";
-        deleteBtn.addEventListener("click", function() {
-            projects = projects.filter(function(p) {
-                return p.id !== project.id;
+        if (window.EasyThereProjectWorkspace && window.EasyThereProjectWorkspace.renderDetail) {
+            window.EasyThereProjectWorkspace.renderDetail({
+                detailViewEl: detailViewEl,
+                projects: projects,
+                slug: slug,
+                getProjectSlug: getProjectSlug,
+                createUniqueSlug: createUniqueSlug,
+                saveProjects: saveProjects,
+                navigateTo: navigateTo,
+                bindSpaLink: bindSpaLink,
+                buildProgressSection: buildProgressSection,
+                updateProgressUI: updateProgressUI,
+                escapeHtml: escapeHtml,
+                onRemoveProject: function(projectId) {
+                    projects = projects.filter(function(p) {
+                        return p.id !== projectId;
+                    });
+                },
+                render: render
             });
-            saveProjects();
-            navigateTo("/projects");
-        });
-        topBar.appendChild(deleteBtn);
-        detailViewEl.appendChild(topBar);
-
-        const detailCard = document.createElement("div");
-        detailCard.className = `project-detail-card color-${project.color || 'default'}`;
-
-        const header = document.createElement("div");
-        header.className = "project-detail-header";
-
-        const titleRow = document.createElement("div");
-        titleRow.className = "project-title-group";
-
-        const pip = document.createElement("span");
-        pip.className = `project-badge-pip pip-${project.color || 'default'}`;
-
-        const titleEl = document.createElement("h1");
-        titleEl.className = "project-detail-title";
-        titleEl.textContent = project.title;
-
-        titleRow.appendChild(pip);
-        titleRow.appendChild(titleEl);
-
-        if (project.dueDate) {
-            titleRow.appendChild(createDueBadgeElement(project.dueDate));
         }
-
-        header.appendChild(titleRow);
-        detailCard.appendChild(header);
-
-        if (project.description && project.description.trim()) {
-            const desc = document.createElement("p");
-            desc.className = "project-detail-description";
-            desc.textContent = project.description.trim();
-            detailCard.appendChild(desc);
-        }
-
-        detailCard.appendChild(document.createElement("hr"));
-        detailCard.appendChild(buildProgressSection(project));
-        detailCard.appendChild(buildTasksSection(project, detailCard));
-
-        detailViewEl.appendChild(detailCard);
     }
 
     function render() {
@@ -551,6 +501,10 @@
                 description: desc,
                 dueDate: dueDate,
                 color: color,
+                status: "active",
+                priority: "medium",
+                tags: [],
+                notes: "",
                 createdAt: new Date().toISOString(),
                 tasks: []
             };
@@ -571,7 +525,9 @@
             if (user) {
                 const cloudProjects = await window.EasyThereFirebase.fetchProjectsFromCloud();
                 if (cloudProjects && Array.isArray(cloudProjects)) {
-                    projects = cloudProjects;
+                    projects = window.EasyThereProjectWorkspace && window.EasyThereProjectWorkspace.normalizeProject
+                        ? cloudProjects.map(window.EasyThereProjectWorkspace.normalizeProject)
+                        : cloudProjects;
                     try {
                         localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
                     } catch (e) {}
