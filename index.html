@@ -29,6 +29,7 @@
             <nav class="sidebar-nav">
                 <a href="/" class="nav-item active">To-Do</a>
                 <a href="/projects" class="nav-item">Projects</a>
+                <a href="/notes" class="nav-item">Notes</a>
                 <a href="/calendar" class="nav-item">Calendar</a>
                 <a href="/ai" class="nav-item">AI</a>
                 <a href="/integrations" class="nav-item">Integrations</a>
@@ -51,7 +52,19 @@
                 <hr>
                 <h2>To-Do</h2>
                 <form id="todo-form">
-                    <input id="todo-input" type="text" required>
+                    <input id="todo-input" type="text" aria-label="Task description" required>
+                    <select id="todo-priority" aria-label="Priority">
+                        <option value="low">Low</option>
+                        <option value="medium" selected>Medium</option>
+                        <option value="high">High</option>
+                    </select>
+                    <input id="todo-due" type="date" aria-label="Due date">
+                    <select id="todo-recurrence" aria-label="Recurrence">
+                        <option value="none" selected>No repeat</option>
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                    </select>
                     <button type="submit">Add To-Do</button>
                 </form>
                 <div id="todo-list"></div>
@@ -92,8 +105,11 @@
             </div>
         </div>
     </div>
+    <script src="ai-actions.js"></script>
     <script src="todo.js"></script>
     <script src="sidebar.js"></script>
     <script src="ai-island.js"></script>
+    <script src="command-palette.js"></script>
+    <script src="sw-register.js"></script>
 </body>
 </html>

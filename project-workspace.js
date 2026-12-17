@@ -3,7 +3,8 @@
         { value: "planning", label: "Planning" },
         { value: "active", label: "Active" },
         { value: "paused", label: "Paused" },
-        { value: "completed", label: "Completed" }
+        { value: "completed", label: "Completed" },
+        { value: "archived", label: "Archived" }
     ];
 
     const PRIORITY_OPTIONS = [
@@ -20,6 +21,18 @@
 
     const COLOR_OPTIONS = ["default", "blue", "green", "purple", "coral"];
 
+    function sanitizeSafeUrl(urlStr) {
+        const s = String(urlStr || "").trim();
+        if (!s) return "";
+        try {
+            const parsed = new URL(s);
+            if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+                return parsed.toString();
+            }
+        } catch (e) {}
+        return "";
+    }
+
     function normalizeTask(task) {
         const raw = task && typeof task === "object" ? task : {};
         let status = raw.status;
@@ -32,13 +45,15 @@
             status: status,
             completed: status === "done",
             priority: ["low", "medium", "high"].includes(raw.priority) ? raw.priority : "medium",
-            dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.dueDate || "")) ? String(raw.dueDate) : ""
+            dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.dueDate || "")) ? String(raw.dueDate) : "",
+            notes: typeof raw.notes === "string" ? raw.notes : "",
+            url: sanitizeSafeUrl(raw.url || "")
         };
     }
 
     function normalizeProject(project) {
         if (!project || typeof project !== "object") return project;
-        if (!["planning", "active", "paused", "completed"].includes(project.status)) {
+        if (!["planning", "active", "paused", "completed", "archived"].includes(project.status)) {
             project.status = "active";
         }
         if (!["low", "medium", "high"].includes(project.priority)) {
@@ -46,6 +61,18 @@
         }
         if (!Array.isArray(project.tags)) {
             project.tags = [];
+        }
+        if (!Array.isArray(project.slugHistory)) {
+            project.slugHistory = [];
+        }
+        if (!project.links || typeof project.links !== "object") {
+            project.links = { repoUrl: "", liveUrl: "", docsUrl: "" };
+        } else {
+            project.links = {
+                repoUrl: sanitizeSafeUrl(project.links.repoUrl || ""),
+                liveUrl: sanitizeSafeUrl(project.links.liveUrl || ""),
+                docsUrl: sanitizeSafeUrl(project.links.docsUrl || "")
+            };
         }
         if (typeof project.notes !== "string") {
             project.notes = "";
@@ -79,12 +106,37 @@
         if (!raw.trim()) {
             return '<p class="pw-notes-empty">No project notes yet. Switch to Write or Split mode to start documenting specs, architecture, and links.</p>';
         }
-        let html = raw;
-        if (window.marked && typeof window.marked.parse === "function") {
-            html = window.marked.parse(raw, { breaks: true, gfm: true });
-        } else {
-            html = `<pre>${raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>`;
+        let processed = raw;
+        const mathPlaceholders = [];
+        if (window.katex && typeof window.katex.renderToString === "function") {
+            processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, function(_, expr) {
+                const idx = mathPlaceholders.length;
+                try {
+                    mathPlaceholders.push(window.katex.renderToString(expr.trim(), { displayMode: true, throwOnError: false }));
+                } catch (e) {
+                    mathPlaceholders.push(expr);
+                }
+                return `%%KATEX_${idx}%%`;
+            });
+            processed = processed.replace(/\$([^\s$][^$\n]*?)\$/g, function(_, expr) {
+                const idx = mathPlaceholders.length;
+                try {
+                    mathPlaceholders.push(window.katex.renderToString(expr.trim(), { displayMode: false, throwOnError: false }));
+                } catch (e) {
+                    mathPlaceholders.push(expr);
+                }
+                return `%%KATEX_${idx}%%`;
+            });
         }
+        let html = processed;
+        if (window.marked && typeof window.marked.parse === "function") {
+            html = window.marked.parse(processed, { breaks: true, gfm: true });
+        } else {
+            html = `<pre>${processed.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>`;
+        }
+        mathPlaceholders.forEach(function(rendered, idx) {
+            html = html.replace(`%%KATEX_${idx}%%`, rendered);
+        });
         const tpl = document.createElement("template");
         tpl.innerHTML = html;
         tpl.content.querySelectorAll("script, iframe, object, embed, style").forEach(function(el) {
@@ -94,8 +146,11 @@
             Array.from(el.attributes).forEach(function(attr) {
                 const name = attr.name.toLowerCase();
                 const val = attr.value.trim().toLowerCase();
-                if (name.startsWith("on") || ((name === "href" || name === "src") && val.startsWith("javascript:"))) {
+                if (name.startsWith("on")) {
                     el.removeAttribute(attr.name);
+                } else if (name === "href" || name === "src") {
+                    const allowed = val.startsWith("https://") || val.startsWith("http://") || val.startsWith("/") || val.startsWith("#");
+                    if (!allowed) el.removeAttribute(attr.name);
                 }
             });
             if (el.tagName === "A") {
@@ -171,7 +226,10 @@
         detailViewEl.innerHTML = "";
 
         const project = projects.find(function(p) {
-            return getProjectSlug(p) === slug;
+            if (getProjectSlug(p).toLowerCase() === slug) return true;
+            return Array.isArray(p.slugHistory) && p.slugHistory.some(function(s) {
+                return String(s).toLowerCase() === slug;
+            });
         });
 
         const topBar = document.createElement("div");
@@ -206,6 +264,19 @@
         normalizeProject(project);
         document.title = `${project.title} - Easy There`;
 
+        const topActions = document.createElement("div");
+        topActions.className = "pw-topbar-actions";
+
+        const archiveBtn = document.createElement("button");
+        archiveBtn.type = "button";
+        archiveBtn.className = "secondary-btn small-btn";
+        archiveBtn.textContent = project.status === "archived" ? "Unarchive" : "Archive";
+        archiveBtn.addEventListener("click", function() {
+            project.status = project.status === "archived" ? "active" : "archived";
+            saveProjects();
+            render();
+        });
+
         const deleteBtn = document.createElement("button");
         deleteBtn.type = "button";
         deleteBtn.className = "secondary-btn small-btn";
@@ -215,7 +286,10 @@
             saveProjects();
             navigateTo("/projects");
         });
-        topBar.appendChild(deleteBtn);
+
+        topActions.appendChild(archiveBtn);
+        topActions.appendChild(deleteBtn);
+        topBar.appendChild(topActions);
         detailViewEl.appendChild(topBar);
 
         const detailCard = document.createElement("div");
@@ -239,9 +313,13 @@
                 return;
             }
             if (nextTitle !== project.title) {
+                const prevSlug = getProjectSlug(project);
                 project.title = nextTitle;
                 const others = projects.filter(function(p) { return p.id !== project.id; });
                 const nextSlug = createUniqueSlug(nextTitle, others);
+                if (prevSlug && prevSlug !== nextSlug && !project.slugHistory.includes(prevSlug)) {
+                    project.slugHistory.push(prevSlug);
+                }
                 project.slug = nextSlug;
                 saveProjects();
                 document.title = `${nextTitle} - Easy There`;
@@ -415,6 +493,60 @@
         tagsProp.appendChild(tagsLabel);
         tagsProp.appendChild(tagsBody);
         propsGrid.appendChild(tagsProp);
+
+        const linksProp = document.createElement("div");
+        linksProp.className = "pw-prop-item pw-prop-tags";
+        const linksLabel = document.createElement("span");
+        linksLabel.className = "pw-prop-label";
+        linksLabel.textContent = "Links";
+        const linksGrid = document.createElement("div");
+        linksGrid.className = "pw-links-grid";
+        [
+            { key: "repoUrl", label: "Repository URL" },
+            { key: "liveUrl", label: "Live URL" },
+            { key: "docsUrl", label: "Docs URL" }
+        ].forEach(function(item) {
+            const row = document.createElement("div");
+            row.className = "pw-link-field-row";
+            const lbl = document.createElement("span");
+            lbl.className = "pw-link-field-label";
+            lbl.textContent = item.label;
+            const inp = document.createElement("input");
+            inp.type = "url";
+            inp.className = "pw-link-input";
+            inp.value = project.links[item.key] || "";
+            inp.setAttribute("aria-label", item.label);
+            const openAnchor = document.createElement("a");
+            openAnchor.className = "pw-link-open-btn";
+            openAnchor.target = "_blank";
+            openAnchor.rel = "noopener noreferrer";
+            openAnchor.textContent = "Open";
+            function syncAnchor() {
+                const safe = sanitizeSafeUrl(project.links[item.key]);
+                if (safe) {
+                    openAnchor.href = safe;
+                    openAnchor.classList.remove("hidden");
+                } else {
+                    openAnchor.removeAttribute("href");
+                    openAnchor.classList.add("hidden");
+                }
+            }
+            syncAnchor();
+            inp.addEventListener("change", function() {
+                const safe = sanitizeSafeUrl(inp.value);
+                project.links[item.key] = safe;
+                inp.value = safe;
+                syncAnchor();
+                saveProjects();
+            });
+            row.appendChild(lbl);
+            row.appendChild(inp);
+            row.appendChild(openAnchor);
+            linksGrid.appendChild(row);
+        });
+        linksProp.appendChild(linksLabel);
+        linksProp.appendChild(linksGrid);
+        propsGrid.appendChild(linksProp);
 
         detailCard.appendChild(propsGrid);
         detailCard.appendChild(document.createElement("hr"));
@@ -665,9 +797,60 @@
                     badge.textContent = dueMeta.text;
                     left.appendChild(badge);
                 }
+                if (task.url) {
+                    const tUrl = document.createElement("a");
+                    tUrl.href = task.url;
+                    tUrl.target = "_blank";
+                    tUrl.rel = "noopener noreferrer";
+                    tUrl.className = "pw-task-url-pill";
+                    tUrl.textContent = "Link";
+                    left.appendChild(tUrl);
+                }
 
-                row.appendChild(left);
-                row.appendChild(createTaskMetaControls(task, render));
+                const taskMain = document.createElement("div");
+                taskMain.className = "pw-task-row-main";
+                taskMain.appendChild(left);
+                taskMain.appendChild(createTaskMetaControls(task, render));
+                row.appendChild(taskMain);
+
+                const detailsToggle = document.createElement("button");
+                detailsToggle.type = "button";
+                detailsToggle.className = "pw-task-notes-toggle";
+                detailsToggle.textContent = task.notes || task.url ? "Edit notes/link" : "+ notes/link";
+
+                const taskExtras = document.createElement("div");
+                taskExtras.className = `pw-task-extras${task.notes ? "" : " hidden"}`;
+
+                const tUrlInput = document.createElement("input");
+                tUrlInput.type = "url";
+                tUrlInput.className = "pw-task-extra-input";
+                tUrlInput.value = task.url || "";
+                tUrlInput.setAttribute("aria-label", "Task URL");
+                tUrlInput.addEventListener("change", function() {
+                    task.url = sanitizeSafeUrl(tUrlInput.value);
+                    tUrlInput.value = task.url;
+                    saveProjects();
+                    render();
+                });
+
+                const tNotesInput = document.createElement("input");
+                tNotesInput.type = "text";
+                tNotesInput.className = "pw-task-extra-input";
+                tNotesInput.value = task.notes || "";
+                tNotesInput.setAttribute("aria-label", "Task notes");
+                tNotesInput.addEventListener("change", function() {
+                    task.notes = tNotesInput.value.trim();
+                    saveProjects();
+                });
+
+                detailsToggle.addEventListener("click", function() {
+                    taskExtras.classList.toggle("hidden");
+                });
+
+                taskExtras.appendChild(tNotesInput);
+                taskExtras.appendChild(tUrlInput);
+                row.appendChild(detailsToggle);
+                row.appendChild(taskExtras);
                 listEl.appendChild(row);
             });
 
@@ -789,6 +972,65 @@
 
         notesSection.appendChild(notesBody);
         detailCard.appendChild(notesSection);
+
+        const backlinksSection = document.createElement("section");
+        backlinksSection.className = "pw-section pw-backlinks-section";
+        const backlinksTitle = document.createElement("h3");
+        backlinksTitle.className = "pw-section-title";
+        backlinksTitle.textContent = "Backlinks";
+        backlinksSection.appendChild(backlinksTitle);
+
+        const currentSlug = getProjectSlug(project).toLowerCase();
+        const currentTitleLower = String(project.title || "").trim().toLowerCase();
+        const refMatches = [];
+
+        function hasWikiLink(text) {
+            const matches = String(text || "").match(/\[\[([^\]]+)\]\]/g) || [];
+            return matches.some(function(tok) {
+                const inner = tok.slice(2, -2).trim().toLowerCase();
+                return inner === currentTitleLower || inner === currentSlug;
+            });
+        }
+
+        try {
+            const rawNotes = localStorage.getItem("easy_there_notes");
+            const standaloneNotes = rawNotes ? JSON.parse(rawNotes) : [];
+            if (Array.isArray(standaloneNotes)) {
+                standaloneNotes.forEach(function(n) {
+                    if (n && hasWikiLink(n.content)) {
+                        refMatches.push({ label: `Note: ${n.title || "Untitled Note"}`, href: `/notes?id=${encodeURIComponent(n.id)}` });
+                    }
+                });
+            }
+        } catch (e) {}
+
+        projects.forEach(function(other) {
+            if (other.id !== project.id && hasWikiLink(other.notes)) {
+                refMatches.push({ label: `Project: ${other.title}`, href: `/projects/${encodeURIComponent(getProjectSlug(other))}`, spa: true });
+            }
+        });
+
+        const backlinksList = document.createElement("div");
+        backlinksList.className = "pw-backlinks-list";
+        if (refMatches.length === 0) {
+            const emptyBl = document.createElement("span");
+            emptyBl.className = "pw-backlink-empty";
+            emptyBl.textContent = `Reference this project in any note using [[${project.title}]].`;
+            backlinksList.appendChild(emptyBl);
+        } else {
+            refMatches.forEach(function(item) {
+                const a = document.createElement("a");
+                a.href = item.href;
+                a.className = "pw-backlink-pill";
+                a.textContent = item.label;
+                if (item.spa) {
+                    bindSpaLink(a, item.href);
+                }
+                backlinksList.appendChild(a);
+            });
+        }
+        backlinksSection.appendChild(backlinksList);
+        detailCard.appendChild(backlinksSection);
 
         detailViewEl.appendChild(detailCard);
 

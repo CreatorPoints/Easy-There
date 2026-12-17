@@ -29,6 +29,7 @@
             <nav class="sidebar-nav">
                 <a href="/" class="nav-item">To-Do</a>
                 <a href="/projects" class="nav-item">Projects</a>
+                <a href="/notes" class="nav-item">Notes</a>
                 <a href="/calendar" class="nav-item">Calendar</a>
                 <a href="/ai" class="nav-item">AI</a>
                 <a href="/integrations" class="nav-item active">Integrations</a>
@@ -98,9 +99,12 @@
                                     <button type="submit" id="github-connect-btn" class="primary-btn">Connect</button>
                                     <button type="button" id="github-disconnect-btn" class="secondary-btn hidden">Disconnect</button>
                                 </div>
+                                <label for="github-pat-input" class="integration-label" style="margin-top: 8px;">Personal Access Token (Optional, stored locally for private repos &amp; issues)</label>
+                                <input type="password" id="github-pat-input" class="integration-input" autocomplete="off" aria-label="GitHub personal access token">
                             </form>
                             <p id="github-feedback" class="feedback-msg"></p>
                             <div id="github-repos-preview" class="github-repos-preview hidden"></div>
+                            <div id="github-issues-preview" class="github-issues-preview hidden"></div>
                         </div>
                     </div>
                     <div class="integration-card" id="mcp-card">
@@ -123,6 +127,16 @@
                                 <label for="mcp-token-label-input" class="integration-label">New Agent Token Label</label>
                                 <div class="integration-input-group">
                                     <input type="text" id="mcp-token-label-input" class="integration-input" required autocomplete="off" aria-label="Agent token label" value="Antigravity Agent">
+                                    <select id="mcp-token-scope" class="pw-select" aria-label="Token scope">
+                                        <option value="write" selected>Read &amp; Write</option>
+                                        <option value="read">Read Only</option>
+                                    </select>
+                                    <select id="mcp-token-expiry" class="pw-select" aria-label="Token expiration">
+                                        <option value="none" selected>No Expiry</option>
+                                        <option value="7">7 Days</option>
+                                        <option value="30">30 Days</option>
+                                        <option value="90">90 Days</option>
+                                    </select>
                                     <button type="submit" id="mcp-generate-btn" class="primary-btn">Generate Token</button>
                                 </div>
                             </form>
@@ -138,8 +152,30 @@
                                     <button type="button" id="mcp-copy-config-btn" class="secondary-btn small-btn">Copy Config</button>
                                 </div>
                                 <pre id="mcp-config-snippet" class="mcp-code-block"></pre>
+                                <div class="mcp-secret-header" style="margin-top: 10px;">
+                                    <span class="mcp-secret-title">Private Calendar Subscription URL (.ics)</span>
+                                    <button type="button" id="mcp-copy-ics-btn" class="secondary-btn small-btn">Copy .ics URL</button>
+                                </div>
+                                <code id="mcp-ics-url" class="mcp-code-block"></code>
                             </div>
                             <div id="mcp-tokens-list" class="mcp-tokens-list hidden"></div>
+                        </div>
+                    </div>
+                    <div class="integration-card" id="backup-card">
+                        <div class="integration-header">
+                            <div class="integration-info">
+                                <h2>Data Backup &amp; Export</h2>
+                                <p class="integration-desc">Export everything to JSON or Markdown with zero lock-in, or restore from a JSON backup file.</p>
+                            </div>
+                        </div>
+                        <div class="integration-body">
+                            <div class="integration-actions">
+                                <button type="button" id="export-json-btn" class="primary-btn">Export JSON</button>
+                                <button type="button" id="export-md-btn" class="secondary-btn">Export Markdown</button>
+                                <label for="import-json-input" class="secondary-btn" style="cursor: pointer;">Import JSON Backup</label>
+                                <input type="file" id="import-json-input" accept="application/json" class="hidden" aria-label="Import JSON backup file">
+                            </div>
+                            <p id="backup-feedback" class="feedback-msg"></p>
                         </div>
                     </div>
                 </div>
@@ -147,6 +183,8 @@
         </div>
     </div>
     <script src="sidebar.js"></script>
+    <script src="command-palette.js"></script>
     <script src="integrations.js"></script>
+    <script src="sw-register.js"></script>
 </body>
 </html>

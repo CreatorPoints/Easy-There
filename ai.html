@@ -33,6 +33,7 @@
             <nav class="sidebar-nav">
                 <a href="/" class="nav-item">To-Do</a>
                 <a href="/projects" class="nav-item">Projects</a>
+                <a href="/notes" class="nav-item">Notes</a>
                 <a href="/calendar" class="nav-item">Calendar</a>
                 <a href="/ai" class="nav-item active">AI</a>
                 <a href="/integrations" class="nav-item">Integrations</a>
@@ -61,6 +62,13 @@
                         <p class="subtitle">Intelligent assistant for your schedule, tasks, projects, and integrations.</p>
                     </div>
                     <div class="ai-header-actions">
+                        <select id="ai-model-select" class="ai-model-select" aria-label="AI model">
+                            <option value="openai/gpt-4o-mini">GPT-4o Mini (Fast)</option>
+                            <option value="google/gemini-4-hydrogen">Gemini 4 Hydrogen</option>
+                            <option value="openai/gpt-6.2-sol">GPT-6.2 Sol</option>
+                            <option value="google/gemini-4-neon">Gemini 4 Neon</option>
+                            <option value="anthropic/claude-fable-5.2">Claude Fable 5.2</option>
+                        </select>
                         <button type="button" class="secondary-btn" id="ai-settings-btn" aria-label="Open AI settings">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <circle cx="12" cy="12" r="3"></circle>
@@ -262,7 +270,10 @@
             </div>
         </div>
     </div>
-    <script src="sidebar.js"></script>
-    <script src="ai.js"></script>
+    <script src="/sidebar.js"></script>
+    <script src="/ai-actions.js"></script>
+    <script src="/command-palette.js"></script>
+    <script src="/ai.js"></script>
+    <script src="/sw-register.js"></script>
 </body>
 </html>

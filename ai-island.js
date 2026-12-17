@@ -42,6 +42,7 @@
         if (path.includes("calendar")) return "Calendar";
         if (path.includes("integration")) return "Integrations";
         if (path.includes("project")) return "Projects";
+        if (path.includes("notes")) return "Notes";
         return "To-Do";
     }
 
@@ -90,6 +91,19 @@
         } catch (e) {
             return [];
         }
+    }
+
+    function getNotes() {
+        try {
+            const raw = localStorage.getItem("easy_there_notes");
+            return raw ? JSON.parse(raw) : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function getMemoryText(m) {
+        return typeof m === "string" ? m : String(m?.text || "");
     }
 
     function setLoading(isLoading) {
@@ -162,6 +176,14 @@
         setLoading(true);
 
         try {
+            const idToken = window.EasyThereFirebase && window.EasyThereFirebase.getIdToken
+                ? await window.EasyThereFirebase.getIdToken()
+                : null;
+            if (!idToken) {
+                showResponse("Please sign in with Google (top right) to use Easy There AI.", true);
+                return;
+            }
+
             const payload = {
                 prompt: prompt,
                 currentDate: getTodayString(),
@@ -174,17 +196,20 @@
                 gcalEvents: getGcalEvents(),
                 todos: getTodos(),
                 projects: getProjects(),
-                history: conversationHistory.slice(-6),
+                notes: getNotes(),
+                history: conversationHistory.slice(-10),
                 personality: getAiPersonality(),
                 customPersonality: getAiCustomPersonality(),
-                memories: getAiMemories(),
+                model: localStorage.getItem("easy_there_ai_model") || "openai/gpt-4o-mini",
+                memories: getAiMemories().map(getMemoryText),
                 githubData: getStoredGitHubData()
             };
 
             const res = await fetch("/api/ai", {
                 method: "POST",
                 headers: {
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${idToken}`
                 },
                 body: JSON.stringify(payload)
             });
@@ -254,8 +279,12 @@
             if (data && data.newMemory && typeof data.newMemory === "string") {
                 const mems = getAiMemories();
                 const trimmed = data.newMemory.trim();
-                if (trimmed && !mems.includes(trimmed)) {
-                    mems.push(trimmed);
+                const exists = mems.some(function(m) { return getMemoryText(m).toLowerCase() === trimmed.toLowerCase(); });
+                if (trimmed && !exists) {
+                    mems.push({
+                        id: `mem_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                        text: trimmed
+                    });
                     saveAiMemories(mems);
                 }
             }
@@ -264,74 +293,19 @@
                 const mems = getAiMemories();
                 const query = data.forgetMemory.trim().toLowerCase();
                 const filtered = mems.filter(function(m) {
-                    return !m.toLowerCase().includes(query);
+                    return getMemoryText(m).trim().toLowerCase() !== query;
                 });
                 if (filtered.length !== mems.length) {
                     saveAiMemories(filtered);
                 }
             }
 
-            if (data && data.action && typeof data.action === "object") {
-                if (data.action.type === "create_event" && data.action.date && data.action.title) {
-                    const events = getCalendarEvents();
-                    if (!events[data.action.date]) {
-                        events[data.action.date] = [];
-                    }
-                    events[data.action.date].push({
-                        title: data.action.title,
-                        time: data.action.time || "All Day",
-                        startMinutes: data.action.startMinutes !== undefined ? data.action.startMinutes : null,
-                        endMinutes: data.action.endMinutes !== undefined ? data.action.endMinutes : null,
-                        source: "manual"
-                    });
-                    try {
-                        localStorage.setItem("easy_there_calendar_events", JSON.stringify(events));
-                    } catch (err) {}
-                    if (window.EasyThereFirebase && window.EasyThereFirebase.syncEventsToCloud) {
-                        window.EasyThereFirebase.syncEventsToCloud(events);
-                    }
-                    if (window.EasyThereCalendar && window.EasyThereCalendar.reload) {
-                        window.EasyThereCalendar.reload();
-                    }
-                } else if (data.action.type === "create_todo" && data.action.text) {
-                    const todos = getTodos();
-                    todos.push({
-                        text: data.action.text,
-                        completed: false
-                    });
-                    try {
-                        localStorage.setItem("easy_there_todos", JSON.stringify(todos));
-                    } catch (err) {}
-                    if (window.EasyThereFirebase && window.EasyThereFirebase.syncTodosToCloud) {
-                        window.EasyThereFirebase.syncTodosToCloud(todos);
-                    }
-                    if (window.EasyThereTodo && window.EasyThereTodo.reload) {
-                        window.EasyThereTodo.reload();
-                    }
-                } else if (data.action.type === "create_project" && data.action.title) {
-                    const projects = getProjects();
-                    const cleanTitle = data.action.title.trim();
-                    const slug = cleanTitle.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-_]/g, "").replace(/-+/g, "-").replace(/^-|-$/g, "") || "project";
-                    const newProj = {
-                        id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-                        slug: slug,
-                        title: cleanTitle,
-                        description: (data.action.description || "").trim(),
-                        color: "default",
-                        createdAt: new Date().toISOString(),
-                        tasks: []
-                    };
-                    projects.unshift(newProj);
-                    try {
-                        localStorage.setItem("easy_there_projects", JSON.stringify(projects));
-                    } catch (err) {}
-                    if (window.EasyThereFirebase && window.EasyThereFirebase.syncProjectsToCloud) {
-                        window.EasyThereFirebase.syncProjectsToCloud(projects);
-                    }
-                    if (window.EasyThereProjects && window.EasyThereProjects.reload) {
-                        window.EasyThereProjects.reload();
-                    }
-                }
+            const actionsList = data && Array.isArray(data.actions)
+                ? data.actions
+                : (data && data.action ? [data.action] : []);
+
+            if (actionsList.length > 0 && window.EasyThereAiActions && window.EasyThereAiActions.executeActions) {
+                window.EasyThereAiActions.executeActions(actionsList);
             }
 
             const responseMessage = accumulatedText || "Done.";

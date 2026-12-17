@@ -12,6 +12,10 @@ const eventForm = document.getElementById("calendar-event-form");
 const eventInput = document.getElementById("calendar-event-input");
 const eventStartInput = document.getElementById("calendar-event-start");
 const eventEndInput = document.getElementById("calendar-event-end");
+const eventRecurrenceInput = document.getElementById("calendar-event-recurrence");
+const eventUrlInput = document.getElementById("calendar-event-url");
+const eventNotesInput = document.getElementById("calendar-event-notes");
+const eventFormError = document.getElementById("calendar-form-error");
 
 const STORAGE_KEY = "easy_there_calendar_events";
 const monthNames = [
@@ -26,17 +30,93 @@ let selectedYear = displayedYear;
 let selectedMonth = displayedMonth;
 let selectedDay = today.getDate();
 
-let events = loadEvents();
-let gcalEvents = loadGcalEvents();
+function makeEventId() {
+    if (window.crypto && window.crypto.getRandomValues) {
+        const bytes = new Uint8Array(4);
+        crypto.getRandomValues(bytes);
+        const hex = Array.from(bytes).map(function(b) {
+            return b.toString(16).padStart(2, "0");
+        }).join("");
+        return `evt_${Date.now()}_${hex}`;
+    }
+    return `evt_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
+}
+
+function sanitizeSafeUrl(urlStr) {
+    const s = String(urlStr || "").trim();
+    if (!s) return "";
+    try {
+        const u = new URL(s);
+        if (u.protocol === "http:" || u.protocol === "https:") {
+            return u.toString();
+        }
+    } catch (e) {}
+    return "";
+}
+
+function normalizeEventMap(rawMap) {
+    const result = {};
+    if (!rawMap || typeof rawMap !== "object") return { map: result, changed: false };
+    let changed = false;
+    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+    Object.entries(rawMap).forEach(function([dateKey, list]) {
+        if (!Array.isArray(list)) return;
+        result[dateKey] = list.map(function(ev) {
+            if (typeof ev === "string") {
+                changed = true;
+                return {
+                    id: makeEventId(),
+                    title: ev,
+                    time: "All Day",
+                    startMinutes: null,
+                    endMinutes: null,
+                    timezone: localTz,
+                    notes: "",
+                    url: "",
+                    recurrence: "none",
+                    googleEventId: "",
+                    source: "manual"
+                };
+            }
+            if (!ev.id) changed = true;
+            return {
+                ...ev,
+                id: ev.id || makeEventId(),
+                title: String(ev.title || ev.text || "Event"),
+                time: ev.time || "All Day",
+                startMinutes: ev.startMinutes !== undefined ? ev.startMinutes : null,
+                endMinutes: ev.endMinutes !== undefined ? ev.endMinutes : null,
+                timezone: ev.timezone || localTz,
+                notes: typeof ev.notes === "string" ? ev.notes : "",
+                url: sanitizeSafeUrl(ev.url || ""),
+                recurrence: ["none", "daily", "weekly", "monthly"].includes(ev.recurrence) ? ev.recurrence : "none",
+                googleEventId: typeof ev.googleEventId === "string" ? ev.googleEventId : "",
+                source: ev.source || "manual"
+            };
+        });
+    });
+
+    return { map: result, changed: changed };
+}
 
 function loadEvents() {
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        return raw ? JSON.parse(raw) : {};
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        const normalized = normalizeEventMap(parsed);
+        if (normalized.changed) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized.map));
+        }
+        return normalized.map;
     } catch (e) {
         return {};
     }
 }
+
+let events = loadEvents();
+let gcalEvents = loadGcalEvents();
 
 function loadGcalEvents() {
     if (window.EasyThereFirebase && window.EasyThereFirebase.getGoogleCalendarEvents) {
@@ -60,12 +140,58 @@ function saveEvents(data) {
     if (window.EasyThereFirebase) {
         window.EasyThereFirebase.syncEventsToCloud(events);
     }
+    if (window.EasyThereAI && window.EasyThereAI.refreshInsights) {
+        window.EasyThereAI.refreshInsights();
+    }
 }
 
 function getDateKey(year, month, day) {
     const m = String(month + 1).padStart(2, "0");
     const d = String(day).padStart(2, "0");
     return `${year}-${m}-${d}`;
+}
+
+function parseUtcDate(dateKey) {
+    const parts = String(dateKey || "").split("-").map(Number);
+    if (parts.length !== 3) return null;
+    return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+}
+
+function getManualEventsForDate(dateKey) {
+    const direct = (events[dateKey] || []).map(function(ev, idx) {
+        return { ...ev, originDate: dateKey, originIndex: idx, isRecurringInstance: false };
+    });
+
+    const targetDt = parseUtcDate(dateKey);
+    if (!targetDt) return direct;
+
+    Object.entries(events).forEach(function([originKey, list]) {
+        if (originKey >= dateKey || !Array.isArray(list)) return;
+        const originDt = parseUtcDate(originKey);
+        if (!originDt) return;
+
+        list.forEach(function(ev, idx) {
+            if (!ev || !ev.recurrence || ev.recurrence === "none") return;
+            let matches = false;
+            if (ev.recurrence === "daily") {
+                matches = true;
+            } else if (ev.recurrence === "weekly") {
+                matches = targetDt.getUTCDay() === originDt.getUTCDay();
+            } else if (ev.recurrence === "monthly") {
+                matches = targetDt.getUTCDate() === originDt.getUTCDate();
+            }
+            if (matches) {
+                direct.push({
+                    ...ev,
+                    originDate: originKey,
+                    originIndex: idx,
+                    isRecurringInstance: true
+                });
+            }
+        });
+    });
+
+    return direct;
 }
 
 function parseTimeToMinutes(timeStr) {
@@ -124,7 +250,7 @@ function renderCalendar() {
         dayCell.textContent = day;
 
         const dateKey = getDateKey(displayedYear, displayedMonth, day);
-        const hasManual = events[dateKey] && events[dateKey].length > 0;
+        const hasManual = getManualEventsForDate(dateKey).length > 0;
         const hasGcal = gcalEvents[dateKey] && gcalEvents[dateKey].length > 0;
 
         if (hasManual || hasGcal) {
@@ -150,15 +276,15 @@ function renderCalendar() {
         }
 
         dayCell.addEventListener("mouseenter", function() {
-            const isSelected = (
+            const currentlySelected = (
                 day === selectedDay &&
                 displayedMonth === selectedMonth &&
                 displayedYear === selectedYear
             );
-            if (!isSelected && previewBadgeEl) {
+            if (!currentlySelected && previewBadgeEl) {
                 previewBadgeEl.classList.remove("hidden");
             }
-            renderDayTimeline(displayedYear, displayedMonth, day, !isSelected);
+            renderDayTimeline(displayedYear, displayedMonth, day, !currentlySelected);
         });
 
         dayCell.addEventListener("mouseleave", function() {
@@ -189,6 +315,50 @@ if (calendarDaysEl) {
         if (previewBadgeEl) previewBadgeEl.classList.add("hidden");
         renderDayTimeline(selectedYear, selectedMonth, selectedDay, false);
     });
+}
+
+function createDeleteIconSvg() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", "12");
+    svg.setAttribute("height", "12");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    const l1 = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    l1.setAttribute("x1", "18");
+    l1.setAttribute("y1", "6");
+    l1.setAttribute("x2", "6");
+    l1.setAttribute("y2", "18");
+    const l2 = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    l2.setAttribute("x1", "6");
+    l2.setAttribute("y1", "6");
+    l2.setAttribute("x2", "18");
+    l2.setAttribute("y2", "18");
+    svg.appendChild(l1);
+    svg.appendChild(l2);
+    return svg;
+}
+
+function deleteEventByTarget(ev, year, month, day) {
+    const list = events[ev.originDate];
+    if (!Array.isArray(list)) return;
+    const idx = list.findIndex(function(item) {
+        return ev.id ? item.id === ev.id : item === ev;
+    });
+    if (idx === -1) return;
+    const removed = list.splice(idx, 1)[0];
+    if (list.length === 0) {
+        delete events[ev.originDate];
+    }
+    saveEvents(events);
+    if (removed && removed.googleEventId && window.EasyThereFirebase && window.EasyThereFirebase.deleteGoogleCalendarEvent) {
+        window.EasyThereFirebase.deleteGoogleCalendarEvent(removed.googleEventId);
+    }
+    renderCalendar();
+    renderDayTimeline(year, month, day, false);
 }
 
 function renderDayTimeline(year, month, day, isPreview) {
@@ -226,46 +396,27 @@ function renderDayTimeline(year, month, day, isPreview) {
         timelineGridEl.appendChild(hourRow);
     }
 
-    const manualList = events[dateKey] || [];
+    const manualList = getManualEventsForDate(dateKey);
     const gcalList = gcalEvents[dateKey] || [];
-
     const allEvents = [];
 
     gcalList.forEach(function(g) {
         allEvents.push({
+            id: g.id || "",
             title: g.title,
             time: g.time,
             startMinutes: g.startMinutes,
             endMinutes: g.endMinutes,
+            timezone: g.timezone || "",
+            notes: g.notes || "",
+            url: sanitizeSafeUrl(g.url || ""),
             busy: g.busy,
-            source: "google",
-            raw: g
+            source: "google"
         });
     });
 
-    manualList.forEach(function(m, idx) {
-        if (typeof m === "string") {
-            const parsed = parseTimeToMinutes(m);
-            allEvents.push({
-                title: m,
-                time: parsed ? "" : "All Day",
-                startMinutes: parsed ? parsed.start : null,
-                endMinutes: parsed ? parsed.end : null,
-                source: "manual",
-                index: idx,
-                raw: m
-            });
-        } else {
-            allEvents.push({
-                title: m.title || m.text,
-                time: m.time || "All Day",
-                startMinutes: m.startMinutes !== undefined ? m.startMinutes : null,
-                endMinutes: m.endMinutes !== undefined ? m.endMinutes : null,
-                source: "manual",
-                index: idx,
-                raw: m
-            });
-        }
+    manualList.forEach(function(m) {
+        allEvents.push(m);
     });
 
     const timedEvents = [];
@@ -287,8 +438,20 @@ function renderDayTimeline(year, month, day, isPreview) {
         if (startM === null || startM === undefined) {
             if (allDayEventsEl) {
                 const allDayItem = document.createElement("div");
-                allDayItem.className = `all-day-event-item ${ev.source === 'google' ? 'gcal' : 'manual'}`;
+                allDayItem.className = `all-day-event-item ${ev.source === "google" ? "gcal" : "manual"}`;
                 allDayItem.textContent = ev.title;
+                if (ev.source !== "google" && !isPreview) {
+                    const rmBtn = document.createElement("button");
+                    rmBtn.type = "button";
+                    rmBtn.className = "todo-delete-btn";
+                    rmBtn.setAttribute("aria-label", `Delete ${ev.title}`);
+                    rmBtn.appendChild(createDeleteIconSvg());
+                    rmBtn.addEventListener("click", function(e) {
+                        e.stopPropagation();
+                        deleteEventByTarget(ev, year, month, day);
+                    });
+                    allDayItem.appendChild(rmBtn);
+                }
                 allDayEventsEl.appendChild(allDayItem);
             }
             return;
@@ -300,13 +463,9 @@ function renderDayTimeline(year, month, day, isPreview) {
         }
 
         timedEvents.push({
-            title: ev.title,
-            time: ev.time,
+            ...ev,
             startMinutes: startM,
-            endMinutes: endM,
-            busy: ev.busy,
-            source: ev.source,
-            index: ev.index
+            endMinutes: endM
         });
     });
 
@@ -351,7 +510,7 @@ function renderDayTimeline(year, month, day, isPreview) {
         const heightPx = Math.max(26, (duration / 60) * hourHeight);
 
         const block = document.createElement("div");
-        block.className = `timeline-event-extent ${ev.source === 'google' ? 'gcal' : 'manual'}`;
+        block.className = `timeline-event-extent ${ev.source === "google" ? "gcal" : "manual"}`;
         block.style.top = `${topPx}px`;
         block.style.height = `${heightPx}px`;
 
@@ -376,14 +535,43 @@ function renderDayTimeline(year, month, day, isPreview) {
 
         const timeEl = document.createElement("span");
         timeEl.className = "event-extent-time";
-        timeEl.textContent = ev.time;
+        const tzSuffix = ev.timezone && ev.timezone !== "UTC" ? ` (${ev.timezone})` : "";
+        timeEl.textContent = `${ev.time}${tzSuffix}`;
 
         info.appendChild(titleEl);
         info.appendChild(timeEl);
+
+        if (ev.notes) {
+            const noteEl = document.createElement("span");
+            noteEl.className = "event-extent-notes";
+            noteEl.textContent = ev.notes;
+            info.appendChild(noteEl);
+        }
+
+        if (ev.url) {
+            const linkEl = document.createElement("a");
+            linkEl.className = "event-extent-link";
+            linkEl.href = ev.url;
+            linkEl.target = "_blank";
+            linkEl.rel = "noopener noreferrer";
+            linkEl.textContent = "Open link";
+            linkEl.addEventListener("click", function(e) {
+                e.stopPropagation();
+            });
+            info.appendChild(linkEl);
+        }
+
         block.appendChild(info);
 
         const badges = document.createElement("div");
         badges.className = "event-extent-badges";
+
+        if (ev.recurrence && ev.recurrence !== "none") {
+            const rBadge = document.createElement("span");
+            rBadge.className = "recurring-badge";
+            rBadge.textContent = ev.recurrence;
+            badges.appendChild(rBadge);
+        }
 
         if (ev.source === "google") {
             const gBadge = document.createElement("span");
@@ -401,17 +589,11 @@ function renderDayTimeline(year, month, day, isPreview) {
             const delBtn = document.createElement("button");
             delBtn.type = "button";
             delBtn.className = "todo-delete-btn";
-            delBtn.setAttribute("aria-label", "Delete event");
-            delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+            delBtn.setAttribute("aria-label", `Delete ${ev.title}`);
+            delBtn.appendChild(createDeleteIconSvg());
             delBtn.addEventListener("click", function(e) {
                 e.stopPropagation();
-                events[dateKey].splice(ev.index, 1);
-                if (events[dateKey].length === 0) {
-                    delete events[dateKey];
-                }
-                saveEvents(events);
-                renderCalendar();
-                renderDayTimeline(year, month, day, false);
+                deleteEventByTarget(ev, year, month, day);
             });
             badges.appendChild(delBtn);
         }
@@ -451,6 +633,11 @@ if (nextBtn) {
 if (eventForm) {
     eventForm.addEventListener("submit", function(event) {
         event.preventDefault();
+        if (eventFormError) {
+            eventFormError.textContent = "";
+            eventFormError.classList.add("hidden");
+        }
+
         const text = eventInput.value.trim();
         if (!text) return;
 
@@ -460,9 +647,24 @@ if (eventForm) {
         const startParts = startTime.split(":");
         const endParts = endTime.split(":");
         const startM = parseInt(startParts[0], 10) * 60 + parseInt(startParts[1], 10);
-        let endM = parseInt(endParts[0], 10) * 60 + parseInt(endParts[1], 10);
-        if (endM <= startM) {
-            endM = Math.min(1440, startM + 60);
+        const endM = parseInt(endParts[0], 10) * 60 + parseInt(endParts[1], 10);
+
+        if (!Number.isFinite(startM) || !Number.isFinite(endM) || endM <= startM) {
+            if (eventFormError) {
+                eventFormError.textContent = "End time must be after start time.";
+                eventFormError.classList.remove("hidden");
+            }
+            return;
+        }
+
+        const rawUrl = eventUrlInput ? eventUrlInput.value.trim() : "";
+        const safeUrl = sanitizeSafeUrl(rawUrl);
+        if (rawUrl && !safeUrl) {
+            if (eventFormError) {
+                eventFormError.textContent = "Event link must start with http:// or https://.";
+                eventFormError.classList.remove("hidden");
+            }
+            return;
         }
 
         function formatHour(h, m) {
@@ -472,25 +674,44 @@ if (eventForm) {
             return `${h12}:${minStr} ${suffix}`;
         }
 
-        const endH = Math.floor(endM / 60);
-        const endMin = endM % 60;
-        const formattedRange = `${formatHour(parseInt(startParts[0], 10), parseInt(startParts[1], 10))} - ${formatHour(endH, endMin)}`;
-
+        const formattedRange = `${formatHour(parseInt(startParts[0], 10), parseInt(startParts[1], 10))} - ${formatHour(Math.floor(endM / 60), endM % 60)}`;
         const dateKey = getDateKey(selectedYear, selectedMonth, selectedDay);
         if (!events[dateKey]) {
             events[dateKey] = [];
         }
 
-        events[dateKey].push({
+        const newEvent = {
+            id: makeEventId(),
             title: text,
             time: formattedRange,
             startMinutes: startM,
             endMinutes: endM,
-            source: "manual"
-        });
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+            notes: eventNotesInput ? eventNotesInput.value.trim() : "",
+            url: safeUrl,
+            recurrence: eventRecurrenceInput ? eventRecurrenceInput.value : "none",
+            googleEventId: "",
+            source: "manual",
+            updatedAt: new Date().toISOString()
+        };
 
+        events[dateKey].push(newEvent);
         saveEvents(events);
+
+        if (window.EasyThereFirebase && window.EasyThereFirebase.pushGoogleCalendarEvent) {
+            window.EasyThereFirebase.pushGoogleCalendarEvent(dateKey, newEvent).then(function(gId) {
+                if (gId) {
+                    newEvent.googleEventId = gId;
+                    saveEvents(events);
+                }
+            });
+        }
+
         eventInput.value = "";
+        if (eventUrlInput) eventUrlInput.value = "";
+        if (eventNotesInput) eventNotesInput.value = "";
+        if (eventRecurrenceInput) eventRecurrenceInput.value = "none";
+
         renderCalendar();
         renderDayTimeline(selectedYear, selectedMonth, selectedDay, false);
     });
@@ -501,7 +722,8 @@ if (window.EasyThereFirebase) {
         if (user) {
             const cloudEvents = await window.EasyThereFirebase.fetchEventsFromCloud();
             if (cloudEvents && typeof cloudEvents === "object") {
-                events = cloudEvents;
+                const normalized = normalizeEventMap(cloudEvents);
+                events = normalized.map;
                 try {
                     localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
                 } catch (e) {}
@@ -523,6 +745,17 @@ window.EasyThereCalendar = {
     },
     getSelectedDate: function() {
         return getDateKey(selectedYear, selectedMonth, selectedDay);
+    },
+    selectDate: function(dateStr) {
+        const parts = String(dateStr || "").split("-").map(Number);
+        if (parts.length !== 3) return;
+        selectedYear = parts[0];
+        selectedMonth = parts[1] - 1;
+        selectedDay = parts[2];
+        displayedYear = selectedYear;
+        displayedMonth = selectedMonth;
+        renderCalendar();
+        renderDayTimeline(selectedYear, selectedMonth, selectedDay, false);
     }
 };
 
