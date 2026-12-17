@@ -14,6 +14,7 @@ const GCAL_TOKEN_KEY = "easy_there_gcal_token";
 let auth = null;
 let db = null;
 let currentUser = null;
+let unsubscribeUserSnapshot = null;
 const userListeners = [];
 
 function getDb() {
@@ -42,6 +43,9 @@ function initFirebase() {
         currentUser = user;
         if (!user) {
             db = null;
+            stopRealtimeUserSync();
+        } else {
+            startRealtimeUserSync(user);
         }
         renderGlobalAuthUI(user);
         userListeners.forEach(function(fn) {
@@ -103,6 +107,179 @@ function loginWithGoogle() {
 function logout() {
     if (!auth) return Promise.resolve();
     return auth.signOut();
+}
+
+function stopRealtimeUserSync() {
+    if (typeof unsubscribeUserSnapshot === "function") {
+        try {
+            unsubscribeUserSnapshot();
+        } catch (e) {}
+    }
+    unsubscribeUserSnapshot = null;
+}
+
+function startRealtimeUserSync(user) {
+    stopRealtimeUserSync();
+    const database = getDb();
+    if (!database || !user) return;
+    unsubscribeUserSnapshot = database.collection("users").doc(user.uid).onSnapshot(function(doc) {
+        if (!doc.exists || doc.metadata.hasPendingWrites) return;
+        const data = doc.data() || {};
+
+        let insightsDirty = false;
+
+        if (Array.isArray(data.todos)) {
+            const nextStr = JSON.stringify(data.todos);
+            if (nextStr !== localStorage.getItem("easy_there_todos")) {
+                try {
+                    localStorage.setItem("easy_there_todos", nextStr);
+                } catch (e) {}
+                if (window.EasyThereTodo && window.EasyThereTodo.reload) {
+                    window.EasyThereTodo.reload();
+                }
+                insightsDirty = true;
+            }
+        }
+
+        if (data.events && typeof data.events === "object") {
+            const nextStr = JSON.stringify(data.events);
+            if (nextStr !== localStorage.getItem("easy_there_calendar_events")) {
+                try {
+                    localStorage.setItem("easy_there_calendar_events", nextStr);
+                } catch (e) {}
+                if (window.EasyThereCalendar && window.EasyThereCalendar.reload) {
+                    window.EasyThereCalendar.reload();
+                }
+                insightsDirty = true;
+            }
+        }
+
+        if (Array.isArray(data.projects)) {
+            const nextStr = JSON.stringify(data.projects);
+            if (nextStr !== localStorage.getItem("easy_there_projects")) {
+                try {
+                    localStorage.setItem("easy_there_projects", nextStr);
+                } catch (e) {}
+                if (window.EasyThereProjects && window.EasyThereProjects.reload) {
+                    window.EasyThereProjects.reload();
+                }
+                insightsDirty = true;
+            }
+        }
+
+        if (data.aiSettings && typeof data.aiSettings === "object") {
+            let aiChanged = false;
+            if (data.aiSettings.personality && data.aiSettings.personality !== localStorage.getItem("easy_there_ai_personality")) {
+                try {
+                    localStorage.setItem("easy_there_ai_personality", data.aiSettings.personality);
+                } catch (e) {}
+                aiChanged = true;
+            }
+            if (data.aiSettings.customPersonality !== undefined && data.aiSettings.customPersonality !== localStorage.getItem("easy_there_ai_custom_instructions")) {
+                try {
+                    localStorage.setItem("easy_there_ai_custom_instructions", data.aiSettings.customPersonality);
+                } catch (e) {}
+                aiChanged = true;
+            }
+            if (Array.isArray(data.aiSettings.memories)) {
+                const memStr = JSON.stringify(data.aiSettings.memories);
+                if (memStr !== localStorage.getItem("easy_there_ai_memories")) {
+                    try {
+                        localStorage.setItem("easy_there_ai_memories", memStr);
+                    } catch (e) {}
+                    aiChanged = true;
+                }
+            }
+            if (aiChanged && window.EasyThereAI && window.EasyThereAI.reloadSettings) {
+                window.EasyThereAI.reloadSettings();
+            }
+        }
+
+        if (data.integrations && data.integrations.github) {
+            const ghStr = JSON.stringify(data.integrations.github);
+            if (ghStr !== localStorage.getItem("easy_there_github_data")) {
+                try {
+                    localStorage.setItem("easy_there_github_data", ghStr);
+                } catch (e) {}
+            }
+        }
+
+        if (insightsDirty && window.EasyThereAI && window.EasyThereAI.refreshInsights) {
+            window.EasyThereAI.refreshInsights();
+        }
+    }, function() {});
+}
+
+async function sha256Hex(str) {
+    const bytes = new TextEncoder().encode(str);
+    const hashBuf = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(hashBuf)).map(function(b) {
+        return b.toString(16).padStart(2, "0");
+    }).join("");
+}
+
+async function createMcpToken(label) {
+    const database = getDb();
+    if (!database || !currentUser) {
+        throw new Error("Sign in with Google first to create an MCP token.");
+    }
+    const rand = new Uint8Array(32);
+    crypto.getRandomValues(rand);
+    const hex = Array.from(rand).map(function(b) {
+        return b.toString(16).padStart(2, "0");
+    }).join("");
+    const plaintext = `et_mcp_${hex}`;
+    const tokenHash = await sha256Hex(plaintext);
+    const cleanLabel = String(label || "Agent Token").trim().slice(0, 60) || "Agent Token";
+    const prefix = `${plaintext.slice(0, 14)}...${plaintext.slice(-4)}`;
+    const createdAtIso = new Date().toISOString();
+
+    await database.collection("mcp_tokens").doc(tokenHash).set({
+        uid: currentUser.uid,
+        tokenHash: tokenHash,
+        label: cleanLabel,
+        prefix: prefix,
+        createdAtIso: createdAtIso,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+
+    return {
+        token: plaintext,
+        tokenHash: tokenHash,
+        label: cleanLabel,
+        prefix: prefix,
+        createdAtIso: createdAtIso
+    };
+}
+
+async function listMcpTokens() {
+    const database = getDb();
+    if (!database || !currentUser) return [];
+    try {
+        const snap = await database.collection("mcp_tokens").where("uid", "==", currentUser.uid).get();
+        const items = [];
+        snap.forEach(function(doc) {
+            const d = doc.data() || {};
+            items.push({
+                tokenHash: doc.id,
+                label: d.label || "Agent Token",
+                prefix: d.prefix || "et_mcp_...",
+                createdAtIso: d.createdAtIso || ""
+            });
+        });
+        items.sort(function(a, b) {
+            return (b.createdAtIso || "").localeCompare(a.createdAtIso || "");
+        });
+        return items;
+    } catch (e) {
+        return [];
+    }
+}
+
+async function revokeMcpToken(tokenHash) {
+    const database = getDb();
+    if (!database || !currentUser || !tokenHash) return;
+    await database.collection("mcp_tokens").doc(tokenHash).delete();
 }
 
 function onUserChanged(callback) {
@@ -416,6 +593,9 @@ window.EasyThereFirebase = {
     fetchAiSettingsFromCloud: fetchAiSettingsFromCloud,
     syncIntegrationsToCloud: syncIntegrationsToCloud,
     fetchIntegrationsFromCloud: fetchIntegrationsFromCloud,
+    createMcpToken: createMcpToken,
+    listMcpTokens: listMcpTokens,
+    revokeMcpToken: revokeMcpToken,
     connectGoogleCalendar: connectGoogleCalendar,
     refreshGoogleCalendar: refreshGoogleCalendar,
     disconnectGoogleCalendar: disconnectGoogleCalendar,
