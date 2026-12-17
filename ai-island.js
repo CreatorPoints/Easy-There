@@ -42,6 +42,7 @@
         if (path.includes("calendar")) return "Calendar";
         if (path.includes("conference")) return "Conference";
         if (path.includes("integration")) return "Integrations";
+        if (path.includes("project")) return "Projects";
         return "To-Do";
     }
 
@@ -131,6 +132,36 @@
         }
     }
 
+    function getStoredGitHubData() {
+        try {
+            const raw = localStorage.getItem("easy_there_github_data");
+            return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function getStoredSlackData() {
+        try {
+            const raw = localStorage.getItem("easy_there_slack_data");
+            if (raw) return JSON.parse(raw);
+        } catch (e) {}
+        return null;
+    }
+
+    function getStoredMailData() {
+        if (localStorage.getItem("easy_there_mail_disconnected") === "true") {
+            return null;
+        }
+        try {
+            const raw = localStorage.getItem("easy_there_mail_data");
+            if (raw) return JSON.parse(raw);
+        } catch (e) {}
+        return {
+            token: "th_apk_live_3cN2XKOQW1PVXnF8r0FVyFaRUGn4dK10w4rq"
+        };
+    }
+
     function saveAiMemories(memories) {
         try {
             localStorage.setItem("easy_there_ai_memories", JSON.stringify(memories));
@@ -162,6 +193,7 @@
         setLoading(true);
 
         try {
+            const slackData = getStoredSlackData();
             const payload = {
                 prompt: prompt,
                 currentDate: getTodayString(),
@@ -178,7 +210,11 @@
                 history: conversationHistory.slice(-6),
                 personality: getAiPersonality(),
                 customPersonality: getAiCustomPersonality(),
-                memories: getAiMemories()
+                memories: getAiMemories(),
+                githubData: getStoredGitHubData(),
+                slackConnected: Boolean(slackData && slackData.token),
+                slackData: slackData,
+                mailData: getStoredMailData()
             };
 
             const res = await fetch("/api/ai", {
@@ -189,15 +225,69 @@
                 body: JSON.stringify(payload)
             });
 
-            const data = await res.json();
-
-            if (!res.ok || data.error) {
-                showResponse(data.error || "An error occurred while contacting AI.", true);
-                setLoading(false);
+            if (!res.ok) {
+                const errData = await res.json().catch(function() { return {}; });
+                showResponse(errData.error || "An error occurred while contacting AI.", true);
                 return;
             }
 
-            if (data.newMemory && typeof data.newMemory === "string") {
+            let data = null;
+            let accumulatedText = "";
+            const contentType = res.headers.get("content-type") || "";
+
+            if (contentType.includes("text/event-stream") && res.body && typeof res.body.getReader === "function") {
+                const reader = res.body.getReader();
+                const decoder = new TextDecoder();
+                let streamBuffer = "";
+
+                const processStreamLine = function(rawLine) {
+                    const line = rawLine.trim();
+                    if (!line || !line.startsWith("data: ")) return null;
+                    const jsonPayload = line.slice(6);
+                    if (jsonPayload === "[DONE]") return null;
+                    try {
+                        const evt = JSON.parse(jsonPayload);
+                        if (evt.error) {
+                            showResponse(evt.error, true);
+                            return "error";
+                        } else if (evt.type === "token" && typeof evt.content === "string") {
+                            accumulatedText += evt.content;
+                            showResponse(accumulatedText, false);
+                        } else if (evt.type === "done") {
+                            data = evt;
+                        }
+                    } catch (parseErr) {}
+                    return null;
+                };
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    streamBuffer += decoder.decode(value, { stream: true });
+                    const lines = streamBuffer.split("\n");
+                    streamBuffer = lines.pop() || "";
+
+                    for (let i = 0; i < lines.length; i++) {
+                        if (processStreamLine(lines[i]) === "error") {
+                            return;
+                        }
+                    }
+                }
+
+                if (streamBuffer && processStreamLine(streamBuffer) === "error") {
+                    return;
+                }
+            } else {
+                const jsonData = await res.json();
+                if (jsonData.error) {
+                    showResponse(jsonData.error, true);
+                    return;
+                }
+                accumulatedText = jsonData.message || "Done.";
+                data = jsonData;
+            }
+
+            if (data && data.newMemory && typeof data.newMemory === "string") {
                 const mems = getAiMemories();
                 const trimmed = data.newMemory.trim();
                 if (trimmed && !mems.includes(trimmed)) {
@@ -206,7 +296,7 @@
                 }
             }
 
-            if (data.forgetMemory && typeof data.forgetMemory === "string") {
+            if (data && data.forgetMemory && typeof data.forgetMemory === "string") {
                 const mems = getAiMemories();
                 const query = data.forgetMemory.trim().toLowerCase();
                 const filtered = mems.filter(function(m) {
@@ -217,7 +307,7 @@
                 }
             }
 
-            if (data.action && typeof data.action === "object") {
+            if (data && data.action && typeof data.action === "object") {
                 if (data.action.type === "create_event" && data.action.date && data.action.title) {
                     const events = getCalendarEvents();
                     if (!events[data.action.date]) {
@@ -274,10 +364,25 @@
                     if (window.EasyThereProjects && window.EasyThereProjects.reload) {
                         window.EasyThereProjects.reload();
                     }
+                } else if (data.action.type === "slack_message" && data.action.text) {
+                    if (slackData && slackData.token && slackData.channelId) {
+                        try {
+                            await fetch("/api/slack", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                    action: "send_message",
+                                    token: slackData.token,
+                                    channelId: slackData.channelId,
+                                    text: data.action.text
+                                })
+                            });
+                        } catch (err) {}
+                    }
                 }
             }
 
-            const responseMessage = data.message || "Done.";
+            const responseMessage = accumulatedText || "Done.";
             showResponse(responseMessage, false);
 
             conversationHistory.push({ role: "user", content: prompt });
