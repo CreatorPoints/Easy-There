@@ -1,4 +1,5 @@
 const fsHelper = require('./_firestore.js');
+const webPush = require('./_webpush.js');
 
 const READ_ONLY_TOOLS = new Set([
     'list_todos',
@@ -1084,6 +1085,34 @@ const PROMPTS = [
     }
 ];
 
+function buildMcpPushPayload(toolName, output) {
+    if (!output || typeof output !== 'object') return null;
+    if (toolName === 'add_todo' && output.todo) {
+        return { title: 'Agent added To-Do', body: output.todo.text, url: '/', tag: `mcp_todo_${output.todo.id}`, category: 'agent' };
+    }
+    if ((toolName === 'update_todo' || toolName === 'toggle_todo') && output.todo) {
+        return { title: 'Agent updated To-Do', body: output.todo.text, url: '/', tag: `mcp_todo_${output.todo.id}`, category: 'agent' };
+    }
+    if ((toolName === 'create_project' || toolName === 'update_project' || toolName === 'archive_project') && output.project) {
+        const slug = fsHelper.getProjectSlug(output.project);
+        return { title: 'Agent updated Project', body: output.project.title || slug, url: `/projects/${encodeURIComponent(slug)}`, tag: `mcp_proj_${output.project.id || slug}`, category: 'agent' };
+    }
+    if ((toolName === 'add_project_task' || toolName === 'update_project_task' || toolName === 'toggle_project_task') && output.task) {
+        const url = output.projectSlug ? `/projects/${encodeURIComponent(output.projectSlug)}` : '/projects';
+        return { title: 'Agent updated Project Task', body: output.task.text, url, tag: `mcp_ptask_${output.task.id}`, category: 'agent' };
+    }
+    if ((toolName === 'add_event' || toolName === 'update_event') && output.event) {
+        return { title: 'Agent scheduled Event', body: `${output.event.title} (${output.date || output.event.date || ''})`, url: '/calendar', tag: `mcp_evt_${output.event.id}`, category: 'agent' };
+    }
+    if ((toolName === 'create_note' || toolName === 'update_note') && output.note) {
+        return { title: 'Agent updated Note', body: output.note.title, url: `/notes?id=${encodeURIComponent(output.note.id)}`, tag: `mcp_note_${output.note.id}`, category: 'agent' };
+    }
+    if (toolName === 'batch_mutate' && Array.isArray(output.results)) {
+        return { title: 'Agent batch update', body: `Completed ${output.results.length} workspace update(s).`, url: '/', tag: `mcp_batch_${Date.now()}`, category: 'agent' };
+    }
+    return { title: 'Agent Workspace Update', body: `Ran ${toolName}`, url: '/', tag: `mcp_${toolName}_${Date.now()}`, category: 'agent' };
+}
+
 async function handleJsonRpcMessage(msg, ctx) {
     if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
         return {
@@ -1175,6 +1204,12 @@ async function handleJsonRpcMessage(msg, ctx) {
     if (msg.method === 'tools/call') {
         try {
             const output = await executeTool(params.name, params.arguments || {}, ctx);
+            if (!READ_ONLY_TOOLS.has(params.name)) {
+                const payload = buildMcpPushPayload(params.name, output);
+                if (payload) {
+                    await webPush.sendPushToUser(ctx.uid, payload, ctx.projectId, ctx.accessToken).catch(() => {});
+                }
+            }
             return {
                 jsonrpc: '2.0',
                 id,
