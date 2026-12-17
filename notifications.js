@@ -296,15 +296,30 @@
             throw new Error("Push VAPID public key is not configured on the server.");
         }
 
-        const reg = await navigator.serviceWorker.register("/sw.js");
-        await navigator.serviceWorker.ready;
+        await navigator.serviceWorker.register("/sw.js");
+        const activeReg = await navigator.serviceWorker.ready;
 
-        let sub = await reg.pushManager.getSubscription();
+        let sub = await activeReg.pushManager.getSubscription();
         if (!sub) {
-            sub = await reg.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: urlBase64ToUint8Array(cfg.publicKey)
-            });
+            try {
+                sub = await activeReg.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: urlBase64ToUint8Array(cfg.publicKey)
+                });
+            } catch (subErr) {
+                localStorage.setItem(PUSH_OPTIN_KEY, "os_local");
+                renderPopoverContents();
+                document.dispatchEvent(new CustomEvent("easythere:push-changed"));
+                const msg = String(subErr && subErr.message ? subErr.message : "");
+                if (msg.toLowerCase().includes("push service error")) {
+                    const isBrave = Boolean(navigator.brave && typeof navigator.brave.isBrave === "function");
+                    const hint = isBrave
+                        ? "OS notifications enabled while open. For closed-app push in Brave, enable 'Use Google services for push messaging' in brave://settings/privacy and retry."
+                        : "OS notifications enabled while open. Closed-app push service is disabled in this browser (e.g. Brave privacy setting or Chromium without Google FCM).";
+                    return { subscribed: false, osGranted: true, hint: hint };
+                }
+                throw subErr;
+            }
         }
 
         const idToken = window.EasyThereFirebase && window.EasyThereFirebase.getIdToken
@@ -335,7 +350,7 @@
         localStorage.setItem(PUSH_OPTIN_KEY, "true");
         renderPopoverContents();
         document.dispatchEvent(new CustomEvent("easythere:push-changed"));
-        return true;
+        return { subscribed: true, osGranted: true };
     }
 
     async function disablePushNotifications() {
@@ -365,13 +380,14 @@
     }
 
     async function sendTestPush() {
+        const sub = await getPushSubscription();
         const idToken = window.EasyThereFirebase && window.EasyThereFirebase.getIdToken
             ? await window.EasyThereFirebase.getIdToken()
             : "";
-        if (!idToken) {
+        if (!idToken || !sub) {
             notify({
                 title: "Easy There",
-                body: "Local toast & sound preview active. Sign in to test background Web Push.",
+                body: "OS notification, toast & chime preview active.",
                 category: "system",
                 url: "/integrations"
             });
@@ -388,6 +404,14 @@
         const data = await resp.json().catch(function() { return {}; });
         if (!resp.ok) {
             throw new Error(data.error || "Test push failed.");
+        }
+        if (!data.sent) {
+            notify({
+                title: "Easy There",
+                body: "Local OS notification & toast active.",
+                category: "system",
+                url: "/integrations"
+            });
         }
         return data;
     }
@@ -489,6 +513,8 @@
             statusLabel.textContent = "iOS: Share -> Add to Home Screen for push";
         } else if (state.subscribed && state.permission === "granted") {
             statusLabel.textContent = `${state.platform} OS Push Active`;
+        } else if (state.permission === "granted") {
+            statusLabel.textContent = `${state.platform} OS Alerts Active (While Open)`;
         } else if (state.permission === "denied") {
             statusLabel.textContent = "Browser permission blocked";
         } else {
@@ -500,12 +526,17 @@
             const enableBtn = document.createElement("button");
             enableBtn.type = "button";
             enableBtn.className = "primary-btn small-btn";
-            enableBtn.textContent = "Enable";
+            enableBtn.textContent = state.permission === "granted" ? "Retry Push" : "Enable";
             enableBtn.addEventListener("click", async function() {
                 enableBtn.disabled = true;
                 try {
-                    await enablePushNotifications();
-                    notify({ title: "OS Push Enabled", body: `${state.platform} background notifications are active.`, category: "system", url: "/integrations", inAppOnly: true });
+                    const res = await enablePushNotifications();
+                    if (res && res.subscribed) {
+                        notify({ title: "OS Push Enabled", body: `${state.platform} background notifications are active.`, category: "system", url: "/integrations", inAppOnly: true });
+                    } else if (res && res.hint) {
+                        statusLabel.textContent = res.hint;
+                        enableBtn.disabled = false;
+                    }
                 } catch (err) {
                     statusLabel.textContent = err.message;
                     enableBtn.disabled = false;
