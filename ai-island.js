@@ -292,11 +292,19 @@
             if (data && data.forgetMemory && typeof data.forgetMemory === "string") {
                 const mems = getAiMemories();
                 const query = data.forgetMemory.trim().toLowerCase();
+                const removedIds = [];
                 const filtered = mems.filter(function(m) {
-                    return getMemoryText(m).trim().toLowerCase() !== query;
+                    const keep = getMemoryText(m).trim().toLowerCase() !== query;
+                    if (!keep && m && typeof m === "object" && m.id) removedIds.push(m.id);
+                    return keep;
                 });
                 if (filtered.length !== mems.length) {
                     saveAiMemories(filtered);
+                    if (window.EasyThereFirebase && window.EasyThereFirebase.deleteMemoryFromCloud) {
+                        removedIds.forEach(function(id) {
+                            window.EasyThereFirebase.deleteMemoryFromCloud(id);
+                        });
+                    }
                 }
             }
 
@@ -304,12 +312,59 @@
                 ? data.actions
                 : (data && data.action ? [data.action] : []);
 
-            if (actionsList.length > 0 && window.EasyThereAiActions && window.EasyThereAiActions.executeActions) {
-                window.EasyThereAiActions.executeActions(actionsList);
+            let pendingDestructive = [];
+            if (actionsList.length > 0 && window.EasyThereAiActions) {
+                if (window.EasyThereAiActions.partitionActions) {
+                    const split = window.EasyThereAiActions.partitionActions(actionsList);
+                    if (split.safe.length > 0) {
+                        window.EasyThereAiActions.executeActions(split.safe);
+                    }
+                    pendingDestructive = split.destructive;
+                } else if (window.EasyThereAiActions.executeActions) {
+                    window.EasyThereAiActions.executeActions(actionsList);
+                }
             }
 
             const responseMessage = accumulatedText || "Done.";
             showResponse(responseMessage, false);
+
+            if (pendingDestructive.length > 0 && responseEl) {
+                const confirmWrap = document.createElement("div");
+                confirmWrap.className = "ai-confirm-box";
+
+                const labelEl = document.createElement("div");
+                labelEl.className = "ai-confirm-title";
+                labelEl.textContent = `Confirm: ${pendingDestructive.map(function(p) { return p.summary; }).join("; ")}`;
+
+                const btnsRow = document.createElement("div");
+                btnsRow.className = "ai-confirm-actions";
+
+                const allowBtn = document.createElement("button");
+                allowBtn.type = "button";
+                allowBtn.className = "primary-btn small-btn";
+                allowBtn.textContent = "Confirm";
+                allowBtn.addEventListener("click", function() {
+                    const ran = window.EasyThereAiActions.executeActions(
+                        pendingDestructive.map(function(p) { return p.action; }),
+                        { allowDestructive: true }
+                    );
+                    confirmWrap.textContent = ran.length > 0 ? ran.join(" • ") : "Confirmed.";
+                });
+
+                const denyBtn = document.createElement("button");
+                denyBtn.type = "button";
+                denyBtn.className = "secondary-btn small-btn";
+                denyBtn.textContent = "Dismiss";
+                denyBtn.addEventListener("click", function() {
+                    confirmWrap.remove();
+                });
+
+                btnsRow.appendChild(allowBtn);
+                btnsRow.appendChild(denyBtn);
+                confirmWrap.appendChild(labelEl);
+                confirmWrap.appendChild(btnsRow);
+                responseEl.appendChild(confirmWrap);
+            }
 
             conversationHistory.push({ role: "user", content: prompt });
             conversationHistory.push({ role: "assistant", content: responseMessage });

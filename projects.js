@@ -382,6 +382,9 @@
                 return p.id !== project.id;
             });
             saveProjects();
+            if (window.EasyThereFirebase && window.EasyThereFirebase.deleteProjectFromCloud) {
+                window.EasyThereFirebase.deleteProjectFromCloud(project.id);
+            }
             render();
         });
 
@@ -474,6 +477,9 @@
                     projects = projects.filter(function(p) {
                         return p.id !== projectId;
                     });
+                    if (window.EasyThereFirebase && window.EasyThereFirebase.deleteProjectFromCloud) {
+                        window.EasyThereFirebase.deleteProjectFromCloud(projectId);
+                    }
                 },
                 render: render
             });

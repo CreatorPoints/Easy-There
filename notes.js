@@ -396,6 +396,9 @@
             notes = notes.filter(function(n) { return n.id !== note.id; });
             selectedNoteId = notes[0] ? notes[0].id : null;
             saveNotes();
+            if (window.EasyThereFirebase && window.EasyThereFirebase.deleteNoteFromCloud) {
+                window.EasyThereFirebase.deleteNoteFromCloud(note.id);
+            }
             renderAll();
         });
 

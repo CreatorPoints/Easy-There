@@ -317,6 +317,9 @@ function renderTodos() {
         deleteBtn.addEventListener("click", function() {
             todos = todos.filter(function(t) { return t.id !== todo.id; });
             saveTodos(todos);
+            if (window.EasyThereFirebase && window.EasyThereFirebase.deleteTodoFromCloud) {
+                window.EasyThereFirebase.deleteTodoFromCloud(todo.id);
+            }
             renderTodos();
         });
 
