@@ -3,6 +3,9 @@
   "rewrites": [
     { "source": "/projects/:slug", "destination": "/projects" }
   ],
+  "crons": [
+    { "path": "/api/notifications?cron=1", "schedule": "0 3 * * *" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

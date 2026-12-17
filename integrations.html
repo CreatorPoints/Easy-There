@@ -9,6 +9,11 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/favicon-512.png">
+    <meta name="theme-color" content="#0a0a0a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -161,6 +166,24 @@
                             <div id="mcp-tokens-list" class="mcp-tokens-list hidden"></div>
                         </div>
                     </div>
+                    <div class="integration-card" id="notifications-card">
+                        <div class="integration-header">
+                            <div class="integration-info">
+                                <h2>Cross-OS Notifications &amp; Web Push</h2>
+                                <p class="integration-desc">Receive real-time alerts for upcoming events, due tasks, and AI/MCP agent edits across Windows, macOS, Linux, Android, and iOS Home-Screen PWA — even when the app is closed.</p>
+                            </div>
+                            <span id="push-status-badge" class="status-badge disconnected">Checking</span>
+                        </div>
+                        <div class="integration-body">
+                            <div class="integration-actions">
+                                <button type="button" id="push-enable-btn" class="primary-btn">Enable OS Push</button>
+                                <button type="button" id="push-test-btn" class="secondary-btn">Send Test</button>
+                                <button type="button" id="push-disable-btn" class="secondary-btn hidden">Disable Push</button>
+                                <button type="button" id="push-sound-toggle" class="secondary-btn">Sound Chime: On</button>
+                            </div>
+                            <p id="push-feedback" class="feedback-msg"></p>
+                        </div>
+                    </div>
                     <div class="integration-card" id="backup-card">
                         <div class="integration-header">
                             <div class="integration-info">
@@ -184,6 +207,7 @@
     </div>
     <script src="sidebar.js"></script>
     <script src="command-palette.js"></script>
+    <script src="/notifications.js"></script>
     <script src="integrations.js"></script>
     <script src="sw-register.js"></script>
 </body>

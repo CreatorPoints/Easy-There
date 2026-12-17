@@ -1,4 +1,4 @@
-const CACHE_NAME = "easy-there-v2";
+const CACHE_NAME = "easy-there-v3";
 const STATIC_ASSETS = [
     "/",
     "/projects",
@@ -6,11 +6,15 @@ const STATIC_ASSETS = [
     "/calendar",
     "/ai",
     "/integrations",
+    "/manifest.webmanifest",
     "/style.css",
     "/favicon.svg",
+    "/favicon.png",
+    "/favicon-512.png",
     "/firebase-app.js",
     "/ai-actions.js",
     "/command-palette.js",
+    "/notifications.js",
     "/sidebar.js",
     "/todo.js",
     "/projects.js",
@@ -41,6 +45,59 @@ self.addEventListener("activate", function(event) {
         })
     );
     self.clients.claim();
+});
+
+self.addEventListener("push", function(event) {
+    let payload = { title: "Easy There", body: "Workspace update", url: "/", tag: "et-push" };
+    if (event.data) {
+        try {
+            const parsed = event.data.json();
+            payload = { ...payload, ...parsed };
+        } catch (e) {
+            try {
+                payload.body = event.data.text() || payload.body;
+            } catch (err) {}
+        }
+    }
+
+    const options = {
+        body: payload.body || "",
+        icon: "/favicon-512.png",
+        badge: "/favicon.png",
+        tag: payload.tag || "et-push",
+        renotify: true,
+        data: {
+            url: payload.url || "/"
+        }
+    };
+
+    event.waitUntil(
+        self.registration.showNotification(payload.title || "Easy There", options)
+    );
+});
+
+self.addEventListener("notificationclick", function(event) {
+    event.notification.close();
+    const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+
+    event.waitUntil(
+        self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function(windowClients) {
+            for (let i = 0; i < windowClients.length; i++) {
+                const client = windowClients[i];
+                if ("focus" in client) {
+                    client.focus();
+                    if ("navigate" in client) {
+                        return client.navigate(targetUrl).catch(function() { return client; });
+                    }
+                    return client;
+                }
+            }
+            if (self.clients.openWindow) {
+                return self.clients.openWindow(targetUrl);
+            }
+            return null;
+        })
+    );
 });
 
 self.addEventListener("fetch", function(event) {

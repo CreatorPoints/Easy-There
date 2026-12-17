@@ -276,6 +276,7 @@ function handleRootDocSnapshot(database, user, doc) {
 
 function attachSubcollectionListener(database, user, subName, onDocsReady) {
     const ref = database.collection("users").doc(user.uid).collection(subName);
+    let seenInitial = false;
     const unsub = ref.onSnapshot(function(snapshot) {
         const docs = [];
         const map = knownSubDocs[subName];
@@ -288,7 +289,9 @@ function attachSubcollectionListener(database, user, subName, onDocsReady) {
         hydratedSubcollections.add(subName);
 
         if (snapshot.metadata.hasPendingWrites) return;
-        onDocsReady(docs);
+        const isRemoteUpdate = seenInitial;
+        seenInitial = true;
+        onDocsReady(docs, isRemoteUpdate);
     }, function() {});
     unsubscribers.push(unsub);
 }
@@ -303,7 +306,7 @@ function startRealtimeUserSync(user) {
     }, function() {});
     unsubscribers.push(rootUnsub);
 
-    attachSubcollectionListener(database, user, "todos", function(docs) {
+    attachSubcollectionListener(database, user, "todos", function(docs, isRemoteUpdate) {
         const sorted = sortByCreatedOrUpdated(docs);
         const nextStr = JSON.stringify(sorted);
         if (nextStr !== localStorage.getItem("easy_there_todos")) {
@@ -316,10 +319,13 @@ function startRealtimeUserSync(user) {
             if (window.EasyThereAI && window.EasyThereAI.refreshInsights) {
                 window.EasyThereAI.refreshInsights();
             }
+            if (isRemoteUpdate && window.EasyThereNotifications && window.EasyThereNotifications.notifyAgentUpdate) {
+                window.EasyThereNotifications.notifyAgentUpdate("todos", sorted.length);
+            }
         }
     });
 
-    attachSubcollectionListener(database, user, "projects", function(docs) {
+    attachSubcollectionListener(database, user, "projects", function(docs, isRemoteUpdate) {
         const sorted = sortByCreatedOrUpdated(docs).reverse();
         const nextStr = JSON.stringify(sorted);
         if (nextStr !== localStorage.getItem("easy_there_projects")) {
@@ -332,10 +338,13 @@ function startRealtimeUserSync(user) {
             if (window.EasyThereAI && window.EasyThereAI.refreshInsights) {
                 window.EasyThereAI.refreshInsights();
             }
+            if (isRemoteUpdate && window.EasyThereNotifications && window.EasyThereNotifications.notifyAgentUpdate) {
+                window.EasyThereNotifications.notifyAgentUpdate("projects", sorted.length);
+            }
         }
     });
 
-    attachSubcollectionListener(database, user, "events", function(docs) {
+    attachSubcollectionListener(database, user, "events", function(docs, isRemoteUpdate) {
         const grouped = groupEventsList(docs);
         const nextStr = JSON.stringify(grouped);
         if (nextStr !== localStorage.getItem("easy_there_calendar_events")) {
@@ -347,6 +356,9 @@ function startRealtimeUserSync(user) {
             }
             if (window.EasyThereAI && window.EasyThereAI.refreshInsights) {
                 window.EasyThereAI.refreshInsights();
+            }
+            if (isRemoteUpdate && window.EasyThereNotifications && window.EasyThereNotifications.notifyAgentUpdate) {
+                window.EasyThereNotifications.notifyAgentUpdate("events", docs.length);
             }
         }
     });
@@ -364,7 +376,7 @@ function startRealtimeUserSync(user) {
         }
     });
 
-    attachSubcollectionListener(database, user, "notes", function(docs) {
+    attachSubcollectionListener(database, user, "notes", function(docs, isRemoteUpdate) {
         const sorted = docs.slice().sort(function(a, b) {
             return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
         });
@@ -375,6 +387,9 @@ function startRealtimeUserSync(user) {
             } catch (e) {}
             if (window.EasyThereNotes && window.EasyThereNotes.reload) {
                 window.EasyThereNotes.reload();
+            }
+            if (isRemoteUpdate && window.EasyThereNotifications && window.EasyThereNotifications.notifyAgentUpdate) {
+                window.EasyThereNotifications.notifyAgentUpdate("notes", sorted.length);
             }
         }
     });

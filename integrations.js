@@ -711,9 +711,141 @@ if (window.EasyThereFirebase) {
                 updateGitHubUI();
             }
         }
+        refreshPushUI();
     });
 }
+
+const pushStatusBadge = document.getElementById("push-status-badge");
+const pushEnableBtn = document.getElementById("push-enable-btn");
+const pushTestBtn = document.getElementById("push-test-btn");
+const pushDisableBtn = document.getElementById("push-disable-btn");
+const pushSoundToggle = document.getElementById("push-sound-toggle");
+const pushFeedback = document.getElementById("push-feedback");
+
+async function refreshPushUI() {
+    if (!pushStatusBadge || !window.EasyThereNotifications) return;
+    const state = await window.EasyThereNotifications.getPushState();
+
+    if (pushSoundToggle) {
+        pushSoundToggle.textContent = `Sound Chime: ${state.soundEnabled ? "On" : "Off"}`;
+    }
+
+    if (state.isIosNonStandalone) {
+        pushStatusBadge.textContent = "Install PWA on iOS";
+        pushStatusBadge.className = "status-badge disconnected";
+        if (pushEnableBtn) pushEnableBtn.classList.remove("hidden");
+        if (pushDisableBtn) pushDisableBtn.classList.add("hidden");
+        if (pushFeedback && !pushFeedback.textContent) {
+            pushFeedback.textContent = "On iOS, tap Share -> Add to Home Screen first to unlock OS Web Push.";
+            pushFeedback.style.color = "#888888";
+        }
+        return;
+    }
+
+    if (!state.supported) {
+        pushStatusBadge.textContent = "In-App Only";
+        pushStatusBadge.className = "status-badge disconnected";
+        if (pushEnableBtn) pushEnableBtn.disabled = true;
+        if (pushDisableBtn) pushDisableBtn.classList.add("hidden");
+        return;
+    }
+
+    if (state.subscribed && state.permission === "granted") {
+        pushStatusBadge.textContent = `Active (${state.platform})`;
+        pushStatusBadge.className = "status-badge connected";
+        if (pushEnableBtn) pushEnableBtn.classList.add("hidden");
+        if (pushDisableBtn) pushDisableBtn.classList.remove("hidden");
+    } else if (state.permission === "denied") {
+        pushStatusBadge.textContent = "Blocked";
+        pushStatusBadge.className = "status-badge disconnected";
+        if (pushEnableBtn) pushEnableBtn.classList.remove("hidden");
+        if (pushDisableBtn) pushDisableBtn.classList.add("hidden");
+        if (pushFeedback) {
+            pushFeedback.textContent = "Notifications are blocked in your browser settings.";
+            pushFeedback.style.color = "#f87171";
+        }
+    } else {
+        pushStatusBadge.textContent = "Disabled";
+        pushStatusBadge.className = "status-badge disconnected";
+        if (pushEnableBtn) {
+            pushEnableBtn.classList.remove("hidden");
+            pushEnableBtn.disabled = false;
+        }
+        if (pushDisableBtn) pushDisableBtn.classList.add("hidden");
+    }
+}
+
+if (pushEnableBtn) {
+    pushEnableBtn.addEventListener("click", async function() {
+        if (!window.EasyThereNotifications) return;
+        pushEnableBtn.disabled = true;
+        if (pushFeedback) {
+            pushFeedback.textContent = "Registering push subscription...";
+            pushFeedback.style.color = "#888888";
+        }
+        try {
+            await window.EasyThereNotifications.enablePushNotifications();
+            if (pushFeedback) {
+                pushFeedback.textContent = "Cross-OS background push notifications enabled for this device.";
+                pushFeedback.style.color = "#4ade80";
+            }
+            await refreshPushUI();
+        } catch (err) {
+            pushEnableBtn.disabled = false;
+            if (pushFeedback) {
+                pushFeedback.textContent = err.message || "Failed to enable push notifications.";
+                pushFeedback.style.color = "#f87171";
+            }
+        }
+    });
+}
+
+if (pushDisableBtn) {
+    pushDisableBtn.addEventListener("click", async function() {
+        if (!window.EasyThereNotifications) return;
+        await window.EasyThereNotifications.disablePushNotifications();
+        if (pushFeedback) {
+            pushFeedback.textContent = "Disabled background push on this device.";
+            pushFeedback.style.color = "#888888";
+        }
+        await refreshPushUI();
+    });
+}
+
+if (pushTestBtn) {
+    pushTestBtn.addEventListener("click", async function() {
+        if (!window.EasyThereNotifications) return;
+        pushTestBtn.disabled = true;
+        try {
+            const res = await window.EasyThereNotifications.sendTestPush();
+            if (pushFeedback) {
+                pushFeedback.textContent = res.localOnly
+                    ? "Local toast & chime preview triggered."
+                    : `Sent Web Push to ${res.sent} device(s).`;
+                pushFeedback.style.color = "#4ade80";
+            }
+        } catch (err) {
+            if (pushFeedback) {
+                pushFeedback.textContent = err.message || "Failed to send test push.";
+                pushFeedback.style.color = "#f87171";
+            }
+        } finally {
+            pushTestBtn.disabled = false;
+        }
+    });
+}
+
+if (pushSoundToggle) {
+    pushSoundToggle.addEventListener("click", function() {
+        if (!window.EasyThereNotifications) return;
+        window.EasyThereNotifications.setSoundEnabled(!window.EasyThereNotifications.getSoundEnabled());
+        refreshPushUI();
+    });
+}
+
+document.addEventListener("easythere:push-changed", refreshPushUI);
 
 updateUI();
 updateGitHubUI();
 refreshMcpUI();
+refreshPushUI();
