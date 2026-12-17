@@ -1,781 +1,1087 @@
-const crypto = require('node:crypto');
+const fsHelper = require('./_firestore.js');
 
-let cachedAuth = { token: null, expiresAt: 0, projectId: null };
+const READ_ONLY_TOOLS = new Set([
+    'list_todos',
+    'list_projects',
+    'get_project',
+    'list_events',
+    'list_memories',
+    'list_notes',
+    'get_note',
+    'get_agenda',
+    'search_all'
+]);
 
-function getServiceAccountConfig() {
-    const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
-    if (!raw || typeof raw !== 'string') return null;
-    try {
-        const trimmed = raw.trim();
-        const jsonStr = trimmed.startsWith('{') ? trimmed : Buffer.from(trimmed, 'base64').toString('utf8');
-        const parsed = JSON.parse(jsonStr);
-        if (!parsed.client_email || !parsed.private_key) return null;
-        return parsed;
-    } catch (e) {
-        return null;
-    }
+const ALLOWED_PROJECT_STATUSES = new Set(['planning', 'active', 'paused', 'completed', 'archived']);
+const ALLOWED_PRIORITIES = new Set(['low', 'medium', 'high']);
+const ALLOWED_COLORS = new Set(['default', 'blue', 'green', 'purple', 'coral']);
+const ALLOWED_RECURRENCE = new Set(['none', 'daily', 'weekly', 'monthly']);
+const ALLOWED_TASK_STAGES = new Set(['todo', 'in_progress', 'done']);
+
+function nextRecurrenceDate(dateStr, recurrence) {
+    if (!fsHelper.isValidCalendarDate(dateStr) || !recurrence || recurrence === 'none') return '';
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (recurrence === 'daily') dt.setUTCDate(dt.getUTCDate() + 1);
+    else if (recurrence === 'weekly') dt.setUTCDate(dt.getUTCDate() + 7);
+    else if (recurrence === 'monthly') dt.setUTCMonth(dt.getUTCMonth() + 1);
+    return dt.toISOString().slice(0, 10);
 }
 
-async function getAccessToken(sa) {
-    const now = Math.floor(Date.now() / 1000);
-    if (cachedAuth.token && cachedAuth.expiresAt - 60 > now && cachedAuth.projectId === sa.project_id) {
-        return cachedAuth.token;
-    }
-
-    const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
-    const claim = Buffer.from(JSON.stringify({
-        iss: sa.client_email,
-        scope: 'https://www.googleapis.com/auth/datastore',
-        aud: 'https://oauth2.googleapis.com/token',
-        iat: now,
-        exp: now + 3600
-    })).toString('base64url');
-
-    const unsigned = `${header}.${claim}`;
-    const signature = crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key, 'base64url');
-    const assertion = `${unsigned}.${signature}`;
-
-    const res = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${encodeURIComponent(assertion)}`
-    });
-
-    if (!res.ok) {
-        throw new Error('Failed to authenticate service account');
-    }
-
-    const data = await res.json();
-    if (!data.access_token) {
-        throw new Error('Missing access token');
-    }
-
-    cachedAuth = {
-        token: data.access_token,
-        expiresAt: now + (Number(data.expires_in) || 3600),
-        projectId: sa.project_id
+function normalizeLinks(links) {
+    const raw = links && typeof links === 'object' ? links : {};
+    return {
+        repoUrl: fsHelper.sanitizeHttpUrl(raw.repoUrl),
+        liveUrl: fsHelper.sanitizeHttpUrl(raw.liveUrl),
+        docsUrl: fsHelper.sanitizeHttpUrl(raw.docsUrl)
     };
-
-    return cachedAuth.token;
 }
 
-function toFirestoreValue(val) {
-    if (val === null || val === undefined) {
-        return { nullValue: null };
-    }
-    if (typeof val === 'boolean') {
-        return { booleanValue: val };
-    }
-    if (typeof val === 'number') {
-        if (Number.isInteger(val)) {
-            return { integerValue: String(val) };
-        }
-        return { doubleValue: val };
-    }
-    if (typeof val === 'string') {
-        return { stringValue: val };
-    }
-    if (Array.isArray(val)) {
-        return {
-            arrayValue: {
-                values: val.map(toFirestoreValue)
-            }
-        };
-    }
-    if (typeof val === 'object') {
-        const fields = {};
-        for (const [k, v] of Object.entries(val)) {
-            if (v !== undefined) {
-                fields[k] = toFirestoreValue(v);
-            }
-        }
-        return { mapValue: { fields: fields } };
-    }
-    return { stringValue: String(val) };
-}
-
-function fromFirestoreValue(fsVal) {
-    if (!fsVal || typeof fsVal !== 'object') return null;
-    if ('nullValue' in fsVal) return null;
-    if ('booleanValue' in fsVal) return fsVal.booleanValue;
-    if ('integerValue' in fsVal) return Number(fsVal.integerValue);
-    if ('doubleValue' in fsVal) return Number(fsVal.doubleValue);
-    if ('stringValue' in fsVal) return fsVal.stringValue;
-    if ('timestampValue' in fsVal) return fsVal.timestampValue;
-    if ('arrayValue' in fsVal) {
-        const vals = fsVal.arrayValue && Array.isArray(fsVal.arrayValue.values) ? fsVal.arrayValue.values : [];
-        return vals.map(fromFirestoreValue);
-    }
-    if ('mapValue' in fsVal) {
-        const fields = fsVal.mapValue && fsVal.mapValue.fields ? fsVal.mapValue.fields : {};
-        const out = {};
-        for (const [k, v] of Object.entries(fields)) {
-            out[k] = fromFirestoreValue(v);
-        }
-        return out;
-    }
-    return null;
-}
-
-function firestoreDocUrl(projectId, docPath) {
-    return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${docPath}`;
-}
-
-async function getFirestoreDoc(projectId, accessToken, docPath) {
-    const res = await fetch(firestoreDocUrl(projectId, docPath), {
-        headers: { 'Authorization': `Bearer ${accessToken}` }
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error('Database read error');
-    const doc = await res.json();
-    const fields = doc.fields || {};
-    const out = {};
-    for (const [k, v] of Object.entries(fields)) {
-        out[k] = fromFirestoreValue(v);
+function extractBacklinks(text) {
+    const out = [];
+    const re = /\[\[([^\]]+)\]\]/g;
+    let m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+        const val = m[1].trim();
+        if (val && !out.includes(val)) out.push(val);
     }
     return out;
-}
-
-async function patchUserFields(projectId, accessToken, uid, fieldMap) {
-    const fields = {};
-    const maskParams = [];
-    for (const [k, v] of Object.entries(fieldMap)) {
-        fields[k] = toFirestoreValue(v);
-        maskParams.push(`updateMask.fieldPaths=${encodeURIComponent(k)}`);
-    }
-    fields.updatedAt = { timestampValue: new Date().toISOString() };
-    maskParams.push('updateMask.fieldPaths=updatedAt');
-
-    const url = `${firestoreDocUrl(projectId, `users/${encodeURIComponent(uid)}`)}?${maskParams.join('&')}`;
-    const res = await fetch(url, {
-        method: 'PATCH',
-        headers: {
-            'Authorization': `Bearer ${accessToken}`,
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ fields: fields })
-    });
-    if (!res.ok) throw new Error('Database write error');
-}
-
-function timingSafeHexEqual(a, b) {
-    if (typeof a !== 'string' || typeof b !== 'string') return false;
-    const bufA = Buffer.from(a, 'utf8');
-    const bufB = Buffer.from(b, 'utf8');
-    if (bufA.length !== bufB.length) return false;
-    return crypto.timingSafeEqual(bufA, bufB);
-}
-
-async function authenticateBearer(req, projectId, accessToken) {
-    const authHeader = req.headers.authorization || '';
-    if (!authHeader.startsWith('Bearer ')) return null;
-    const token = authHeader.slice(7).trim();
-    if (!/^et_mcp_[a-f0-9]{64}$/.test(token)) return null;
-
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const tokenDoc = await getFirestoreDoc(projectId, accessToken, `mcp_tokens/${tokenHash}`);
-    if (!tokenDoc || !tokenDoc.uid || typeof tokenDoc.uid !== 'string') return null;
-
-    const expectedHash = tokenDoc.tokenHash || tokenHash;
-    if (!timingSafeHexEqual(tokenHash, expectedHash)) return null;
-
-    return tokenDoc.uid;
-}
-
-function slugifyProjectName(title) {
-    return String(title || '')
-        .trim()
-        .toLowerCase()
-        .replace(/\s+/g, '-')
-        .replace(/[^a-z0-9-_]/g, '')
-        .replace(/-+/g, '-')
-        .replace(/^-|-$/g, '') || 'project';
-}
-
-function getProjectSlug(project) {
-    if (project && project.slug) return project.slug;
-    return slugifyProjectName(project ? project.title : '');
-}
-
-function createUniqueSlug(title, existingProjects) {
-    const base = slugifyProjectName(title);
-    const taken = new Set((existingProjects || []).map(getProjectSlug));
-    if (!taken.has(base)) return base;
-    let index = 2;
-    while (taken.has(`${base}-${index}`)) {
-        index += 1;
-    }
-    return `${base}-${index}`;
-}
-
-function findProject(projects, query) {
-    const q = String(query || '').trim().toLowerCase();
-    if (!q) return null;
-    return projects.find(p =>
-        (p.id && p.id.toLowerCase() === q) ||
-        getProjectSlug(p).toLowerCase() === q ||
-        (p.title && p.title.trim().toLowerCase() === q)
-    ) || null;
-}
-
-function formatHourRange(startTime, endTime) {
-    const parseHm = (str) => {
-        const m = String(str || '').trim().match(/^(\d{1,2}):(\d{2})$/);
-        if (!m) return null;
-        const h = Math.min(23, Math.max(0, parseInt(m[1], 10)));
-        const min = Math.min(59, Math.max(0, parseInt(m[2], 10)));
-        return h * 60 + min;
-    };
-    const fmt = (mins) => {
-        const h = Math.floor(mins / 60) % 24;
-        const m = mins % 60;
-        const suffix = h >= 12 ? 'PM' : 'AM';
-        const h12 = h % 12 === 0 ? 12 : h % 12;
-        return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
-    };
-
-    const startM = parseHm(startTime);
-    if (startM === null) {
-        return { time: 'All Day', startMinutes: null, endMinutes: null };
-    }
-    let endM = parseHm(endTime);
-    if (endM === null || endM <= startM) {
-        endM = Math.min(1440, startM + 60);
-    }
-    return {
-        time: `${fmt(startM)} - ${fmt(endM)}`,
-        startMinutes: startM,
-        endMinutes: endM
-    };
 }
 
 const TOOLS = [
     {
         name: 'list_todos',
-        description: 'List all to-do tasks from Easy There.',
+        description: 'List standalone to-do items with stable IDs, priority, dueDate, and recurrence.',
         inputSchema: {
             type: 'object',
             properties: {
-                completed: { type: 'boolean', description: 'Optional filter for completed status.' }
+                completed: { type: 'boolean' },
+                priority: { type: 'string', enum: ['low', 'medium', 'high'] }
             }
         }
     },
     {
         name: 'add_todo',
-        description: 'Add a new task to the To-Do list (updates live on the website).',
+        description: 'Add a standalone to-do item with optional priority, dueDate (YYYY-MM-DD), and recurrence.',
         inputSchema: {
             type: 'object',
             properties: {
-                text: { type: 'string', description: 'Task text' }
+                text: { type: 'string' },
+                priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+                dueDate: { type: 'string', description: 'YYYY-MM-DD' },
+                recurrence: { type: 'string', enum: ['none', 'daily', 'weekly', 'monthly'] }
             },
             required: ['text']
         }
     },
     {
-        name: 'toggle_todo',
-        description: 'Toggle or set completion status on a to-do item by index or text match.',
+        name: 'update_todo',
+        description: 'Update an existing standalone to-do by strict id.',
         inputSchema: {
             type: 'object',
             properties: {
-                index: { type: 'integer', description: '0-based task index' },
-                text: { type: 'string', description: 'Exact or partial text of the task' },
-                completed: { type: 'boolean', description: 'Target state; toggles if omitted' }
-            }
+                id: { type: 'string', description: 'Todo ID (todo_...)' },
+                text: { type: 'string' },
+                completed: { type: 'boolean' },
+                priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+                dueDate: { type: 'string', description: 'YYYY-MM-DD or empty string' },
+                recurrence: { type: 'string', enum: ['none', 'daily', 'weekly', 'monthly'] }
+            },
+            required: ['id']
+        }
+    },
+    {
+        name: 'toggle_todo',
+        description: 'Toggle or set completion on a standalone to-do by strict id.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'string', description: 'Todo ID (todo_...)' },
+                completed: { type: 'boolean' }
+            },
+            required: ['id']
         }
     },
     {
         name: 'delete_todo',
-        description: 'Delete a to-do item by index or text match.',
+        description: 'Delete a standalone to-do by strict id.',
         inputSchema: {
             type: 'object',
             properties: {
-                index: { type: 'integer', description: '0-based task index' },
-                text: { type: 'string', description: 'Exact or partial text of the task' }
-            }
+                id: { type: 'string', description: 'Todo ID (todo_...)' }
+            },
+            required: ['id']
         }
     },
     {
         name: 'list_projects',
-        description: 'List all projects, their URL slugs (/projects/<slug>), progress, and tasks.',
-        inputSchema: { type: 'object', properties: {} }
+        description: 'List projects with optional status/tag filters and summaryOnly mode to minimize tokens.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                status: { type: 'string', enum: ['planning', 'active', 'paused', 'completed', 'archived'] },
+                tag: { type: 'string' },
+                includeArchived: { type: 'boolean' },
+                summaryOnly: { type: 'boolean', description: 'Omit full Markdown notes and tasks array for lightweight listing' }
+            }
+        }
+    },
+    {
+        name: 'get_project',
+        description: 'Get full project details, links, Markdown notes, and tasks by id, slug, or slugHistory.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                project: { type: 'string', description: 'Project id or slug' }
+            },
+            required: ['project']
+        }
     },
     {
         name: 'create_project',
-        description: 'Create a new project with a dedicated /projects/<slug> page, status, priority, deadline, tags, and Markdown notes.',
+        description: 'Create a project with dedicated /projects/<slug> page, properties, structured links, and Markdown notes.',
         inputSchema: {
             type: 'object',
             properties: {
                 title: { type: 'string' },
                 description: { type: 'string' },
-                dueDate: { type: 'string', description: 'Optional YYYY-MM-DD target date' },
+                dueDate: { type: 'string', description: 'YYYY-MM-DD' },
                 color: { type: 'string', enum: ['default', 'blue', 'green', 'purple', 'coral'] },
-                status: { type: 'string', enum: ['planning', 'active', 'paused', 'completed'] },
+                status: { type: 'string', enum: ['planning', 'active', 'paused', 'completed', 'archived'] },
                 priority: { type: 'string', enum: ['low', 'medium', 'high'] },
                 tags: { type: 'array', items: { type: 'string' } },
-                notes: { type: 'string', description: 'Optional Markdown notes' }
+                links: {
+                    type: 'object',
+                    properties: {
+                        repoUrl: { type: 'string' },
+                        liveUrl: { type: 'string' },
+                        docsUrl: { type: 'string' }
+                    }
+                },
+                notes: { type: 'string' }
             },
             required: ['title']
         }
     },
     {
         name: 'update_project',
-        description: 'Update a project properties (status, priority, dueDate, color, tags, title, description) or Markdown notes.',
+        description: 'Update a project properties, links, or notes (uses optimistic locking and preserves slugHistory).',
         inputSchema: {
             type: 'object',
             properties: {
-                project: { type: 'string', description: 'Project slug, id, or title' },
+                project: { type: 'string', description: 'Project id or slug' },
                 title: { type: 'string' },
                 description: { type: 'string' },
-                dueDate: { type: 'string', description: 'YYYY-MM-DD or empty string to clear' },
+                dueDate: { type: 'string', description: 'YYYY-MM-DD or empty string' },
                 color: { type: 'string', enum: ['default', 'blue', 'green', 'purple', 'coral'] },
-                status: { type: 'string', enum: ['planning', 'active', 'paused', 'completed'] },
+                status: { type: 'string', enum: ['planning', 'active', 'paused', 'completed', 'archived'] },
                 priority: { type: 'string', enum: ['low', 'medium', 'high'] },
                 tags: { type: 'array', items: { type: 'string' } },
+                links: {
+                    type: 'object',
+                    properties: {
+                        repoUrl: { type: 'string' },
+                        liveUrl: { type: 'string' },
+                        docsUrl: { type: 'string' }
+                    }
+                },
                 notes: { type: 'string', description: 'Replace full Markdown notes' },
-                appendNotes: { type: 'string', description: 'Append text to existing Markdown notes' }
+                appendNotes: { type: 'string', description: 'Append Markdown to existing notes' }
             },
             required: ['project']
         }
     },
     {
-        name: 'add_project_task',
-        description: 'Add a task inside a project (matched by slug, id, or title) with optional priority, status, and deadline.',
+        name: 'archive_project',
+        description: 'Archive or unarchive a project safely without hard deletion.',
         inputSchema: {
             type: 'object',
             properties: {
-                project: { type: 'string', description: 'Project slug, id, or title' },
-                text: { type: 'string', description: 'Task text' },
+                project: { type: 'string', description: 'Project id or slug' },
+                archived: { type: 'boolean', description: 'Defaults to true' }
+            },
+            required: ['project']
+        }
+    },
+    {
+        name: 'delete_project',
+        description: 'Permanently delete a project by strict id or slug (requires confirm: true). Prefer archive_project.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                project: { type: 'string', description: 'Strict project id or slug' },
+                confirm: { type: 'boolean' }
+            },
+            required: ['project', 'confirm']
+        }
+    },
+    {
+        name: 'add_project_task',
+        description: 'Add a task inside a project with optional priority, status, dueDate, notes, and url.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                project: { type: 'string', description: 'Project id or slug' },
+                text: { type: 'string' },
                 priority: { type: 'string', enum: ['low', 'medium', 'high'] },
                 status: { type: 'string', enum: ['todo', 'in_progress', 'done'] },
-                dueDate: { type: 'string', description: 'Optional YYYY-MM-DD deadline' }
+                dueDate: { type: 'string', description: 'YYYY-MM-DD' },
+                notes: { type: 'string' },
+                url: { type: 'string' }
             },
             required: ['project', 'text']
         }
     },
     {
         name: 'update_project_task',
-        description: 'Update a task inside a project (text, status, completed, priority, dueDate).',
+        description: 'Update a task inside a project by strict taskId.',
         inputSchema: {
             type: 'object',
             properties: {
-                project: { type: 'string', description: 'Project slug, id, or title' },
-                task: { type: 'string', description: 'Task id or text match' },
+                project: { type: 'string', description: 'Project id or slug' },
+                taskId: { type: 'string', description: 'Task ID (task_...)' },
                 text: { type: 'string' },
                 status: { type: 'string', enum: ['todo', 'in_progress', 'done'] },
                 completed: { type: 'boolean' },
                 priority: { type: 'string', enum: ['low', 'medium', 'high'] },
-                dueDate: { type: 'string', description: 'YYYY-MM-DD or empty string to clear' }
+                dueDate: { type: 'string', description: 'YYYY-MM-DD or empty string' },
+                notes: { type: 'string' },
+                url: { type: 'string' }
             },
-            required: ['project', 'task']
+            required: ['project', 'taskId']
         }
     },
     {
         name: 'toggle_project_task',
-        description: 'Complete or uncomplete a task inside a project.',
+        description: 'Toggle or set completion on a project task by strict taskId.',
         inputSchema: {
             type: 'object',
             properties: {
-                project: { type: 'string', description: 'Project slug, id, or title' },
-                task: { type: 'string', description: 'Task id or text match' },
+                project: { type: 'string', description: 'Project id or slug' },
+                taskId: { type: 'string', description: 'Task ID (task_...)' },
                 completed: { type: 'boolean' }
             },
-            required: ['project', 'task']
+            required: ['project', 'taskId']
         }
     },
     {
         name: 'delete_project_task',
-        description: 'Remove a task from a project.',
+        description: 'Remove a task from a project by strict taskId.',
         inputSchema: {
             type: 'object',
             properties: {
-                project: { type: 'string', description: 'Project slug, id, or title' },
-                task: { type: 'string', description: 'Task id or text match' }
+                project: { type: 'string', description: 'Project id or slug' },
+                taskId: { type: 'string', description: 'Task ID (task_...)' }
             },
-            required: ['project', 'task']
-        }
-    },
-    {
-        name: 'delete_project',
-        description: 'Delete a project by slug, id, or title.',
-        inputSchema: {
-            type: 'object',
-            properties: {
-                project: { type: 'string', description: 'Project slug, id, or title' }
-            },
-            required: ['project']
+            required: ['project', 'taskId']
         }
     },
     {
         name: 'list_events',
-        description: 'List calendar events, optionally filtered by a specific date or date range.',
+        description: 'List calendar events with stable IDs, timezone, notes, url, and recurrence.',
         inputSchema: {
             type: 'object',
             properties: {
                 date: { type: 'string', description: 'YYYY-MM-DD' },
-                fromDate: { type: 'string', description: 'Start YYYY-MM-DD' },
-                toDate: { type: 'string', description: 'End YYYY-MM-DD' }
+                fromDate: { type: 'string', description: 'YYYY-MM-DD' },
+                toDate: { type: 'string', description: 'YYYY-MM-DD' }
             }
         }
     },
     {
         name: 'add_event',
-        description: 'Schedule a calendar event (updates live on the website).',
+        description: 'Schedule a calendar event (validates real calendar date & startTime < endTime).',
         inputSchema: {
             type: 'object',
             properties: {
                 date: { type: 'string', description: 'YYYY-MM-DD' },
                 title: { type: 'string' },
-                startTime: { type: 'string', description: 'Optional 24h HH:MM (omit for All Day)' },
-                endTime: { type: 'string', description: 'Optional 24h HH:MM' }
+                startTime: { type: 'string', description: '24h HH:MM (omit for All Day)' },
+                endTime: { type: 'string', description: '24h HH:MM' },
+                timezone: { type: 'string', description: 'IANA timezone e.g. Asia/Kolkata or UTC' },
+                notes: { type: 'string' },
+                url: { type: 'string' },
+                recurrence: { type: 'string', enum: ['none', 'daily', 'weekly', 'monthly'] }
             },
             required: ['date', 'title']
         }
     },
     {
-        name: 'delete_event',
-        description: 'Delete a calendar event on a date by index or title match.',
+        name: 'update_event',
+        description: 'Reschedule or edit a calendar event by strict id.',
         inputSchema: {
             type: 'object',
             properties: {
+                id: { type: 'string', description: 'Event ID (evt_...)' },
                 date: { type: 'string', description: 'YYYY-MM-DD' },
-                index: { type: 'integer', description: '0-based index on that date' },
-                title: { type: 'string', description: 'Event title match' }
+                title: { type: 'string' },
+                startTime: { type: 'string', description: '24h HH:MM or "all_day"' },
+                endTime: { type: 'string', description: '24h HH:MM' },
+                timezone: { type: 'string' },
+                notes: { type: 'string' },
+                url: { type: 'string' },
+                recurrence: { type: 'string', enum: ['none', 'daily', 'weekly', 'monthly'] }
             },
-            required: ['date']
+            required: ['id']
+        }
+    },
+    {
+        name: 'delete_event',
+        description: 'Delete a calendar event by strict id.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'string', description: 'Event ID (evt_...)' }
+            },
+            required: ['id']
         }
     },
     {
         name: 'list_memories',
-        description: 'List saved AI long-term memories.',
+        description: 'List saved AI long-term memories with stable IDs.',
         inputSchema: { type: 'object', properties: {} }
     },
     {
         name: 'add_memory',
-        description: 'Save a long-term memory for Easy There AI.',
+        description: 'Save a long-term memory with stable ID.',
         inputSchema: {
             type: 'object',
-            properties: {
-                text: { type: 'string' }
-            },
+            properties: { text: { type: 'string' } },
             required: ['text']
         }
     },
     {
         name: 'delete_memory',
-        description: 'Delete saved AI memories matching text.',
+        description: 'Delete a saved AI memory by strict id or exact text match.',
         inputSchema: {
             type: 'object',
             properties: {
-                text: { type: 'string' }
+                id: { type: 'string', description: 'Memory ID (mem_...)' },
+                exactText: { type: 'string', description: 'Exact case-insensitive text match' }
+            }
+        }
+    },
+    {
+        name: 'list_notes',
+        description: 'List standalone second-brain notes with folders, tags, and [[Project]] backlinks.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                folder: { type: 'string' },
+                tag: { type: 'string' },
+                summaryOnly: { type: 'boolean' }
+            }
+        }
+    },
+    {
+        name: 'get_note',
+        description: 'Get full Markdown content of a standalone note by id.',
+        inputSchema: {
+            type: 'object',
+            properties: { id: { type: 'string' } },
+            required: ['id']
+        }
+    },
+    {
+        name: 'create_note',
+        description: 'Create a standalone Markdown note with optional folder, tags, and [[Project]] backlinks.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                title: { type: 'string' },
+                folder: { type: 'string' },
+                tags: { type: 'array', items: { type: 'string' } },
+                content: { type: 'string' }
             },
-            required: ['text']
+            required: ['title']
+        }
+    },
+    {
+        name: 'update_note',
+        description: 'Update a standalone note by strict id.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'string' },
+                title: { type: 'string' },
+                folder: { type: 'string' },
+                tags: { type: 'array', items: { type: 'string' } },
+                content: { type: 'string' },
+                appendContent: { type: 'string' }
+            },
+            required: ['id']
+        }
+    },
+    {
+        name: 'delete_note',
+        description: 'Delete a standalone note by strict id.',
+        inputSchema: {
+            type: 'object',
+            properties: { id: { type: 'string' } },
+            required: ['id']
+        }
+    },
+    {
+        name: 'get_agenda',
+        description: 'Get today agenda in one call: today events plus overdue, due-today, and high-priority todos & project tasks.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                date: { type: 'string', description: 'Reference YYYY-MM-DD (defaults to UTC today)' }
+            }
+        }
+    },
+    {
+        name: 'search_all',
+        description: 'Search across projects, project tasks, standalone notes, todos, calendar events, and memories.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                query: { type: 'string' }
+            },
+            required: ['query']
+        }
+    },
+    {
+        name: 'batch_mutate',
+        description: 'Execute multiple tool operations sequentially in one request.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                operations: {
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            tool: { type: 'string' },
+                            arguments: { type: 'object' }
+                        },
+                        required: ['tool']
+                    }
+                }
+            },
+            required: ['operations']
         }
     }
 ];
 
+function summarizeProject(p, summaryOnly) {
+    const slug = fsHelper.getProjectSlug(p);
+    const tasks = Array.isArray(p.tasks) ? p.tasks : [];
+    const doneCount = tasks.filter(t => t.completed || t.status === 'done').length;
+    const base = {
+        id: p.id,
+        slug,
+        slugHistory: Array.isArray(p.slugHistory) ? p.slugHistory : [],
+        url: `/projects/${slug}`,
+        title: p.title,
+        description: p.description || '',
+        dueDate: p.dueDate || '',
+        color: p.color || 'default',
+        status: p.status || 'active',
+        priority: p.priority || 'medium',
+        tags: Array.isArray(p.tags) ? p.tags : [],
+        links: normalizeLinks(p.links),
+        taskStats: { total: tasks.length, done: doneCount }
+    };
+    if (!summaryOnly) {
+        base.notes = typeof p.notes === 'string' ? p.notes : '';
+        base.tasks = tasks;
+    }
+    return base;
+}
+
 async function executeTool(name, args, ctx) {
+    if (!READ_ONLY_TOOLS.has(name) && ctx.scope === 'read') {
+        throw new Error('Forbidden: this MCP token has read-only scope');
+    }
+
     const { projectId, accessToken, uid } = ctx;
-    const userDoc = (await getFirestoreDoc(projectId, accessToken, `users/${encodeURIComponent(uid)}`)) || {};
-    const todos = Array.isArray(userDoc.todos) ? [...userDoc.todos] : [];
-    const projects = Array.isArray(userDoc.projects) ? [...userDoc.projects] : [];
-    const events = userDoc.events && typeof userDoc.events === 'object' ? { ...userDoc.events } : {};
-    const aiSettings = userDoc.aiSettings && typeof userDoc.aiSettings === 'object' ? { ...userDoc.aiSettings } : {};
-    const memories = Array.isArray(aiSettings.memories) ? [...aiSettings.memories] : [];
+    const uidEnc = encodeURIComponent(uid);
+    await fsHelper.ensureMigrated(projectId, accessToken, uid);
 
     if (name === 'list_todos') {
-        const items = todos.map((t, idx) => ({ index: idx, text: t.text, completed: Boolean(t.completed) }));
-        const filtered = typeof args.completed === 'boolean' ? items.filter(i => i.completed === args.completed) : items;
-        return { todos: filtered, total: todos.length };
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/todos`);
+        let items = docs.map(d => ({
+            id: d.id,
+            text: d.data.text || '',
+            completed: Boolean(d.data.completed),
+            priority: d.data.priority || 'medium',
+            dueDate: d.data.dueDate || '',
+            recurrence: d.data.recurrence || 'none'
+        }));
+        if (typeof args.completed === 'boolean') items = items.filter(t => t.completed === args.completed);
+        if (ALLOWED_PRIORITIES.has(args.priority)) items = items.filter(t => t.priority === args.priority);
+        return { todos: items, total: docs.length };
     }
 
     if (name === 'add_todo') {
         const text = String(args.text || '').trim().slice(0, 500);
         if (!text) throw new Error('Task text is required');
-        const todo = { text, completed: false };
-        todos.push(todo);
-        await patchUserFields(projectId, accessToken, uid, { todos });
-        return { ok: true, todo, index: todos.length - 1, total: todos.length };
+        if (args.dueDate && !fsHelper.isValidCalendarDate(args.dueDate)) {
+            throw new Error('dueDate must be a valid YYYY-MM-DD calendar date');
+        }
+        const id = fsHelper.makeId('todo');
+        const todo = {
+            id,
+            text,
+            completed: false,
+            priority: ALLOWED_PRIORITIES.has(args.priority) ? args.priority : 'medium',
+            dueDate: args.dueDate || '',
+            recurrence: ALLOWED_RECURRENCE.has(args.recurrence) ? args.recurrence : 'none',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+        };
+        await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/todos/${encodeURIComponent(id)}`, todo);
+        return { ok: true, todo };
+    }
+
+    if (name === 'update_todo') {
+        if (!args.id) throw new Error('id is required');
+        const existing = await fsHelper.getDoc(projectId, accessToken, `users/${uidEnc}/todos/${encodeURIComponent(args.id)}`);
+        if (!existing) throw new Error('To-do not found');
+        const updates = { updatedAt: new Date().toISOString() };
+        if (typeof args.text === 'string' && args.text.trim()) updates.text = args.text.trim().slice(0, 500);
+        if (typeof args.completed === 'boolean') updates.completed = args.completed;
+        if (ALLOWED_PRIORITIES.has(args.priority)) updates.priority = args.priority;
+        if (typeof args.dueDate === 'string') {
+            if (args.dueDate && !fsHelper.isValidCalendarDate(args.dueDate)) throw new Error('Invalid dueDate');
+            updates.dueDate = args.dueDate;
+        }
+        if (ALLOWED_RECURRENCE.has(args.recurrence)) updates.recurrence = args.recurrence;
+        const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/todos/${encodeURIComponent(args.id)}`, updates, existing.updateTime);
+        return { ok: true, todo: saved.data };
     }
 
     if (name === 'toggle_todo') {
-        let idx = typeof args.index === 'number' ? args.index : -1;
-        if (idx < 0 && args.text) {
-            const q = String(args.text).trim().toLowerCase();
-            idx = todos.findIndex(t => String(t.text || '').toLowerCase() === q);
-            if (idx < 0) idx = todos.findIndex(t => String(t.text || '').toLowerCase().includes(q));
+        if (!args.id) throw new Error('id is required');
+        const existing = await fsHelper.getDoc(projectId, accessToken, `users/${uidEnc}/todos/${encodeURIComponent(args.id)}`);
+        if (!existing) throw new Error('To-do not found');
+        const nextCompleted = typeof args.completed === 'boolean' ? args.completed : !Boolean(existing.data.completed);
+        const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/todos/${encodeURIComponent(args.id)}`, {
+            completed: nextCompleted,
+            updatedAt: new Date().toISOString()
+        }, existing.updateTime);
+        let spawnedNext = null;
+        if (nextCompleted && existing.data.recurrence && existing.data.recurrence !== 'none' && existing.data.dueDate) {
+            const nextDue = nextRecurrenceDate(existing.data.dueDate, existing.data.recurrence);
+            if (nextDue) {
+                const nextId = fsHelper.makeId('todo');
+                spawnedNext = {
+                    id: nextId,
+                    text: existing.data.text,
+                    completed: false,
+                    priority: existing.data.priority || 'medium',
+                    dueDate: nextDue,
+                    recurrence: existing.data.recurrence,
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString()
+                };
+                await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/todos/${encodeURIComponent(nextId)}`, spawnedNext);
+            }
         }
-        if (idx < 0 || idx >= todos.length) throw new Error('To-do item not found');
-        const nextState = typeof args.completed === 'boolean' ? args.completed : !Boolean(todos[idx].completed);
-        todos[idx] = { ...todos[idx], completed: nextState };
-        await patchUserFields(projectId, accessToken, uid, { todos });
-        return { ok: true, index: idx, todo: todos[idx] };
+        return { ok: true, todo: saved.data, spawnedNext };
     }
 
     if (name === 'delete_todo') {
-        let idx = typeof args.index === 'number' ? args.index : -1;
-        if (idx < 0 && args.text) {
-            const q = String(args.text).trim().toLowerCase();
-            idx = todos.findIndex(t => String(t.text || '').toLowerCase() === q);
-            if (idx < 0) idx = todos.findIndex(t => String(t.text || '').toLowerCase().includes(q));
-        }
-        if (idx < 0 || idx >= todos.length) throw new Error('To-do item not found');
-        const [removed] = todos.splice(idx, 1);
-        await patchUserFields(projectId, accessToken, uid, { todos });
-        return { ok: true, deleted: removed };
+        if (!args.id) throw new Error('id is required');
+        const deleted = await fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/todos/${encodeURIComponent(args.id)}`);
+        if (!deleted) throw new Error('To-do not found');
+        return { ok: true, deletedId: args.id };
     }
 
     if (name === 'list_projects') {
-        return {
-            projects: projects.map(p => ({
-                id: p.id,
-                slug: getProjectSlug(p),
-                url: `/projects/${getProjectSlug(p)}`,
-                title: p.title,
-                description: p.description || '',
-                dueDate: p.dueDate || '',
-                color: p.color || 'default',
-                status: p.status || 'active',
-                priority: p.priority || 'medium',
-                tags: Array.isArray(p.tags) ? p.tags : [],
-                notes: typeof p.notes === 'string' ? p.notes : '',
-                tasks: Array.isArray(p.tasks) ? p.tasks : []
-            }))
-        };
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`);
+        let list = docs.map(d => d.data);
+        if (args.status && ALLOWED_PROJECT_STATUSES.has(args.status)) {
+            list = list.filter(p => (p.status || 'active') === args.status);
+        } else if (!args.includeArchived) {
+            list = list.filter(p => (p.status || 'active') !== 'archived');
+        }
+        if (args.tag) {
+            const tq = String(args.tag).trim().toLowerCase();
+            list = list.filter(p => Array.isArray(p.tags) && p.tags.some(t => String(t).toLowerCase() === tq));
+        }
+        return { projects: list.map(p => summarizeProject(p, Boolean(args.summaryOnly))) };
+    }
+
+    if (name === 'get_project') {
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`);
+        const found = fsHelper.findProject(docs.map(d => d.data), args.project);
+        if (!found) throw new Error('Project not found');
+        return { project: summarizeProject(found, false) };
     }
 
     if (name === 'create_project') {
         const title = String(args.title || '').trim().slice(0, 120);
         if (!title) throw new Error('Project title is required');
-        const allowedColors = new Set(['default', 'blue', 'green', 'purple', 'coral']);
-        const allowedStatuses = new Set(['planning', 'active', 'paused', 'completed']);
-        const allowedPriorities = new Set(['low', 'medium', 'high']);
-        const color = allowedColors.has(args.color) ? args.color : 'default';
-        const status = allowedStatuses.has(args.status) ? args.status : 'active';
-        const priority = allowedPriorities.has(args.priority) ? args.priority : 'medium';
-        const tags = Array.isArray(args.tags) ? args.tags.map(t => String(t).trim().slice(0, 32)).filter(Boolean) : [];
-        const slug = createUniqueSlug(title, projects);
+        if (args.dueDate && !fsHelper.isValidCalendarDate(args.dueDate)) throw new Error('Invalid dueDate');
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`);
+        const slug = fsHelper.createUniqueSlug(title, docs.map(d => d.data));
+        const id = fsHelper.makeId('proj');
         const newProject = {
-            id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+            id,
             slug,
+            slugHistory: [],
             title,
             description: String(args.description || '').trim().slice(0, 2000),
-            dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(args.dueDate || '')) ? String(args.dueDate) : '',
-            color,
-            status,
-            priority,
-            tags,
-            notes: typeof args.notes === 'string' ? args.notes.slice(0, 20000) : '',
+            dueDate: args.dueDate || '',
+            color: ALLOWED_COLORS.has(args.color) ? args.color : 'default',
+            status: ALLOWED_PROJECT_STATUSES.has(args.status) ? args.status : 'active',
+            priority: ALLOWED_PRIORITIES.has(args.priority) ? args.priority : 'medium',
+            tags: Array.isArray(args.tags) ? args.tags.map(t => String(t).trim().slice(0, 32)).filter(Boolean) : [],
+            links: normalizeLinks(args.links),
+            notes: typeof args.notes === 'string' ? args.notes.slice(0, 50000) : '',
             createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
             tasks: []
         };
-        projects.unshift(newProject);
-        await patchUserFields(projectId, accessToken, uid, { projects });
+        await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/projects/${encodeURIComponent(id)}`, newProject);
         return { ok: true, project: newProject, url: `/projects/${slug}` };
     }
 
     if (name === 'update_project') {
-        const project = findProject(projects, args.project);
-        if (!project) throw new Error('Project not found');
-        const allowedColors = new Set(['default', 'blue', 'green', 'purple', 'coral']);
-        const allowedStatuses = new Set(['planning', 'active', 'paused', 'completed']);
-        const allowedPriorities = new Set(['low', 'medium', 'high']);
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`);
+        const targetDoc = docs.find(d => fsHelper.findProject([d.data], args.project));
+        if (!targetDoc) throw new Error('Project not found');
+        const project = { ...targetDoc.data };
+        const updates = { updatedAt: new Date().toISOString() };
+
         if (typeof args.title === 'string' && args.title.trim()) {
             const nextTitle = args.title.trim().slice(0, 120);
-            project.title = nextTitle;
-            const others = projects.filter(p => p !== project);
-            project.slug = createUniqueSlug(nextTitle, others);
+            if (nextTitle !== project.title) {
+                const oldSlug = fsHelper.getProjectSlug(project);
+                const history = Array.isArray(project.slugHistory) ? [...project.slugHistory] : [];
+                if (oldSlug && !history.includes(oldSlug)) history.push(oldSlug);
+                const others = docs.filter(d => d.id !== targetDoc.id).map(d => d.data);
+                updates.title = nextTitle;
+                updates.slug = fsHelper.createUniqueSlug(nextTitle, others);
+                updates.slugHistory = history;
+            }
         }
-        if (typeof args.description === 'string') {
-            project.description = args.description.trim().slice(0, 2000);
-        }
+        if (typeof args.description === 'string') updates.description = args.description.trim().slice(0, 2000);
         if (typeof args.dueDate === 'string') {
-            project.dueDate = /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate) ? args.dueDate : '';
+            if (args.dueDate && !fsHelper.isValidCalendarDate(args.dueDate)) throw new Error('Invalid dueDate');
+            updates.dueDate = args.dueDate;
         }
-        if (allowedColors.has(args.color)) project.color = args.color;
-        if (allowedStatuses.has(args.status)) project.status = args.status;
-        if (allowedPriorities.has(args.priority)) project.priority = args.priority;
+        if (ALLOWED_COLORS.has(args.color)) updates.color = args.color;
+        if (ALLOWED_PROJECT_STATUSES.has(args.status)) updates.status = args.status;
+        if (ALLOWED_PRIORITIES.has(args.priority)) updates.priority = args.priority;
         if (Array.isArray(args.tags)) {
-            project.tags = args.tags.map(t => String(t).trim().slice(0, 32)).filter(Boolean);
+            updates.tags = args.tags.map(t => String(t).trim().slice(0, 32)).filter(Boolean);
+        }
+        if (args.links && typeof args.links === 'object') {
+            const curLinks = normalizeLinks(project.links);
+            updates.links = {
+                repoUrl: 'repoUrl' in args.links ? fsHelper.sanitizeHttpUrl(args.links.repoUrl) : curLinks.repoUrl,
+                liveUrl: 'liveUrl' in args.links ? fsHelper.sanitizeHttpUrl(args.links.liveUrl) : curLinks.liveUrl,
+                docsUrl: 'docsUrl' in args.links ? fsHelper.sanitizeHttpUrl(args.links.docsUrl) : curLinks.docsUrl
+            };
         }
         if (typeof args.notes === 'string') {
-            project.notes = args.notes.slice(0, 20000);
+            updates.notes = args.notes.slice(0, 50000);
         } else if (typeof args.appendNotes === 'string' && args.appendNotes.trim()) {
             const existing = typeof project.notes === 'string' ? project.notes : '';
-            project.notes = (existing ? `${existing}\n\n${args.appendNotes}` : args.appendNotes).slice(0, 20000);
+            updates.notes = (existing ? `${existing}\n\n${args.appendNotes}` : args.appendNotes).slice(0, 50000);
         }
-        await patchUserFields(projectId, accessToken, uid, { projects });
-        return { ok: true, project, url: `/projects/${getProjectSlug(project)}` };
+
+        const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/projects/${encodeURIComponent(targetDoc.docId)}`, updates, targetDoc.updateTime);
+        return { ok: true, project: saved.data, url: `/projects/${fsHelper.getProjectSlug(saved.data)}` };
     }
 
-    if (name === 'add_project_task') {
-        const project = findProject(projects, args.project);
-        if (!project) throw new Error('Project not found');
-        const text = String(args.text || '').trim().slice(0, 500);
-        if (!text) throw new Error('Task text is required');
-        if (!Array.isArray(project.tasks)) project.tasks = [];
-        const status = ['todo', 'in_progress', 'done'].includes(args.status) ? args.status : 'todo';
-        const priority = ['low', 'medium', 'high'].includes(args.priority) ? args.priority : 'medium';
-        const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(String(args.dueDate || '')) ? String(args.dueDate) : '';
-        const newTask = {
-            id: `task_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-            text,
-            status,
-            completed: status === 'done',
-            priority,
-            dueDate
-        };
-        project.tasks.push(newTask);
-        await patchUserFields(projectId, accessToken, uid, { projects });
-        return { ok: true, projectSlug: getProjectSlug(project), task: newTask };
-    }
-
-    if (name === 'update_project_task') {
-        const project = findProject(projects, args.project);
-        if (!project) throw new Error('Project not found');
-        const taskList = Array.isArray(project.tasks) ? project.tasks : [];
-        const q = String(args.task || '').trim().toLowerCase();
-        const task = taskList.find(t => t.id === args.task || String(t.text || '').toLowerCase() === q) ||
-            taskList.find(t => String(t.text || '').toLowerCase().includes(q));
-        if (!task) throw new Error('Project task not found');
-        if (typeof args.text === 'string' && args.text.trim()) {
-            task.text = args.text.trim().slice(0, 500);
-        }
-        if (['todo', 'in_progress', 'done'].includes(args.status)) {
-            task.status = args.status;
-            task.completed = args.status === 'done';
-        } else if (typeof args.completed === 'boolean') {
-            task.completed = args.completed;
-            task.status = args.completed ? 'done' : 'todo';
-        }
-        if (['low', 'medium', 'high'].includes(args.priority)) {
-            task.priority = args.priority;
-        }
-        if (typeof args.dueDate === 'string') {
-            task.dueDate = /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate) ? args.dueDate : '';
-        }
-        await patchUserFields(projectId, accessToken, uid, { projects });
-        return { ok: true, projectSlug: getProjectSlug(project), task };
-    }
-
-    if (name === 'toggle_project_task') {
-        const project = findProject(projects, args.project);
-        if (!project) throw new Error('Project not found');
-        const taskList = Array.isArray(project.tasks) ? project.tasks : [];
-        const q = String(args.task || '').trim().toLowerCase();
-        const task = taskList.find(t => t.id === args.task || String(t.text || '').toLowerCase() === q) ||
-            taskList.find(t => String(t.text || '').toLowerCase().includes(q));
-        if (!task) throw new Error('Project task not found');
-        const nextCompleted = typeof args.completed === 'boolean' ? args.completed : !Boolean(task.completed);
-        task.completed = nextCompleted;
-        task.status = nextCompleted ? 'done' : 'todo';
-        await patchUserFields(projectId, accessToken, uid, { projects });
-        return { ok: true, projectSlug: getProjectSlug(project), task };
-    }
-
-    if (name === 'delete_project_task') {
-        const project = findProject(projects, args.project);
-        if (!project) throw new Error('Project not found');
-        const taskList = Array.isArray(project.tasks) ? project.tasks : [];
-        const q = String(args.task || '').trim().toLowerCase();
-        const idx = taskList.findIndex(t => t.id === args.task || String(t.text || '').toLowerCase() === q || String(t.text || '').toLowerCase().includes(q));
-        if (idx < 0) throw new Error('Project task not found');
-        const [removed] = taskList.splice(idx, 1);
-        await patchUserFields(projectId, accessToken, uid, { projects });
-        return { ok: true, projectSlug: getProjectSlug(project), deleted: removed };
+    if (name === 'archive_project') {
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`);
+        const targetDoc = docs.find(d => fsHelper.findProject([d.data], args.project));
+        if (!targetDoc) throw new Error('Project not found');
+        const nextStatus = args.archived === false ? 'active' : 'archived';
+        const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/projects/${encodeURIComponent(targetDoc.docId)}`, {
+            status: nextStatus,
+            updatedAt: new Date().toISOString()
+        }, targetDoc.updateTime);
+        return { ok: true, project: summarizeProject(saved.data, true) };
     }
 
     if (name === 'delete_project') {
-        const project = findProject(projects, args.project);
-        if (!project) throw new Error('Project not found');
-        const filtered = projects.filter(p => p !== project);
-        await patchUserFields(projectId, accessToken, uid, { projects: filtered });
-        return { ok: true, deletedSlug: getProjectSlug(project), title: project.title };
+        if (args.confirm !== true) throw new Error('confirm: true is required to permanently delete a project');
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`);
+        const q = String(args.project || '').trim().toLowerCase();
+        const targetDoc = docs.find(d =>
+            (d.data.id && d.data.id.toLowerCase() === q) ||
+            fsHelper.getProjectSlug(d.data).toLowerCase() === q
+        );
+        if (!targetDoc) throw new Error('Project not found by strict id or slug');
+        await fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/projects/${encodeURIComponent(targetDoc.docId)}`);
+        return { ok: true, deletedId: targetDoc.id, deletedSlug: fsHelper.getProjectSlug(targetDoc.data) };
+    }
+
+    if (name === 'add_project_task') {
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`);
+        const targetDoc = docs.find(d => fsHelper.findProject([d.data], args.project));
+        if (!targetDoc) throw new Error('Project not found');
+        const text = String(args.text || '').trim().slice(0, 500);
+        if (!text) throw new Error('Task text is required');
+        if (args.dueDate && !fsHelper.isValidCalendarDate(args.dueDate)) throw new Error('Invalid dueDate');
+        const status = ALLOWED_TASK_STAGES.has(args.status) ? args.status : 'todo';
+        const newTask = {
+            id: fsHelper.makeId('task'),
+            text,
+            status,
+            completed: status === 'done',
+            priority: ALLOWED_PRIORITIES.has(args.priority) ? args.priority : 'medium',
+            dueDate: args.dueDate || '',
+            notes: typeof args.notes === 'string' ? args.notes.slice(0, 2000) : '',
+            url: fsHelper.sanitizeHttpUrl(args.url)
+        };
+        const tasks = Array.isArray(targetDoc.data.tasks) ? [...targetDoc.data.tasks, newTask] : [newTask];
+        await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/projects/${encodeURIComponent(targetDoc.docId)}`, {
+            tasks,
+            updatedAt: new Date().toISOString()
+        }, targetDoc.updateTime);
+        return { ok: true, projectSlug: fsHelper.getProjectSlug(targetDoc.data), task: newTask };
+    }
+
+    if (name === 'update_project_task' || name === 'toggle_project_task' || name === 'delete_project_task') {
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`);
+        const targetDoc = docs.find(d => fsHelper.findProject([d.data], args.project));
+        if (!targetDoc) throw new Error('Project not found');
+        const tasks = Array.isArray(targetDoc.data.tasks) ? [...targetDoc.data.tasks] : [];
+        const tid = String(args.taskId || '').trim();
+        const idx = tasks.findIndex(t => t.id === tid);
+        if (idx < 0) throw new Error('Project task not found by strict taskId');
+
+        if (name === 'delete_project_task') {
+            const [removed] = tasks.splice(idx, 1);
+            await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/projects/${encodeURIComponent(targetDoc.docId)}`, {
+                tasks,
+                updatedAt: new Date().toISOString()
+            }, targetDoc.updateTime);
+            return { ok: true, projectSlug: fsHelper.getProjectSlug(targetDoc.data), deleted: removed };
+        }
+
+        const task = { ...tasks[idx] };
+        if (name === 'toggle_project_task') {
+            const nextCompleted = typeof args.completed === 'boolean' ? args.completed : !Boolean(task.completed);
+            task.completed = nextCompleted;
+            task.status = nextCompleted ? 'done' : 'todo';
+        } else {
+            if (typeof args.text === 'string' && args.text.trim()) task.text = args.text.trim().slice(0, 500);
+            if (ALLOWED_TASK_STAGES.has(args.status)) {
+                task.status = args.status;
+                task.completed = args.status === 'done';
+            } else if (typeof args.completed === 'boolean') {
+                task.completed = args.completed;
+                task.status = args.completed ? 'done' : 'todo';
+            }
+            if (ALLOWED_PRIORITIES.has(args.priority)) task.priority = args.priority;
+            if (typeof args.dueDate === 'string') {
+                if (args.dueDate && !fsHelper.isValidCalendarDate(args.dueDate)) throw new Error('Invalid dueDate');
+                task.dueDate = args.dueDate;
+            }
+            if (typeof args.notes === 'string') task.notes = args.notes.slice(0, 2000);
+            if (typeof args.url === 'string') task.url = fsHelper.sanitizeHttpUrl(args.url);
+        }
+        tasks[idx] = task;
+        await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/projects/${encodeURIComponent(targetDoc.docId)}`, {
+            tasks,
+            updatedAt: new Date().toISOString()
+        }, targetDoc.updateTime);
+        return { ok: true, projectSlug: fsHelper.getProjectSlug(targetDoc.data), task };
     }
 
     if (name === 'list_events') {
-        if (args.date) {
-            return { date: args.date, events: Array.isArray(events[args.date]) ? events[args.date] : [] };
-        }
-        const out = {};
-        for (const d of Object.keys(events).sort()) {
-            if (args.fromDate && d < args.fromDate) continue;
-            if (args.toDate && d > args.toDate) continue;
-            out[d] = events[d];
-        }
-        return { events: out };
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/events`);
+        let list = docs.map(d => d.data);
+        if (args.date) list = list.filter(e => e.date === args.date);
+        if (args.fromDate) list = list.filter(e => e.date >= args.fromDate);
+        if (args.toDate) list = list.filter(e => e.date <= args.toDate);
+        list.sort((a, b) => (a.date || '').localeCompare(b.date || '') || ((a.startMinutes ?? -1) - (b.startMinutes ?? -1)));
+        return { events: list };
     }
 
     if (name === 'add_event') {
         const date = String(args.date || '').trim();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('date must be YYYY-MM-DD');
+        if (!fsHelper.isValidCalendarDate(date)) throw new Error('date must be a valid YYYY-MM-DD calendar date');
         const title = String(args.title || '').trim().slice(0, 200);
         if (!title) throw new Error('Event title is required');
-        const range = formatHourRange(args.startTime, args.endTime);
-        if (!Array.isArray(events[date])) events[date] = [];
-        const newEvent = {
+        const range = fsHelper.parseTimeRange(args.startTime, args.endTime);
+        const id = fsHelper.makeId('evt');
+        const ev = {
+            id,
+            date,
             title,
             time: range.time,
             startMinutes: range.startMinutes,
             endMinutes: range.endMinutes,
-            source: 'manual'
+            timezone: String(args.timezone || 'UTC').trim().slice(0, 64) || 'UTC',
+            notes: typeof args.notes === 'string' ? args.notes.slice(0, 2000) : '',
+            url: fsHelper.sanitizeHttpUrl(args.url),
+            recurrence: ALLOWED_RECURRENCE.has(args.recurrence) ? args.recurrence : 'none',
+            source: 'manual',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
         };
-        events[date].push(newEvent);
-        await patchUserFields(projectId, accessToken, uid, { events });
-        return { ok: true, date, event: newEvent };
+        await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/events/${encodeURIComponent(id)}`, ev);
+        return { ok: true, event: ev };
+    }
+
+    if (name === 'update_event') {
+        if (!args.id) throw new Error('id is required');
+        const existing = await fsHelper.getDoc(projectId, accessToken, `users/${uidEnc}/events/${encodeURIComponent(args.id)}`);
+        if (!existing) throw new Error('Event not found');
+        const updates = { updatedAt: new Date().toISOString() };
+        if (typeof args.date === 'string') {
+            if (!fsHelper.isValidCalendarDate(args.date)) throw new Error('Invalid date');
+            updates.date = args.date;
+        }
+        if (typeof args.title === 'string' && args.title.trim()) updates.title = args.title.trim().slice(0, 200);
+        if (args.startTime === 'all_day') {
+            updates.time = 'All Day';
+            updates.startMinutes = null;
+            updates.endMinutes = null;
+        } else if (args.startTime !== undefined || args.endTime !== undefined) {
+            const range = fsHelper.parseTimeRange(args.startTime, args.endTime);
+            updates.time = range.time;
+            updates.startMinutes = range.startMinutes;
+            updates.endMinutes = range.endMinutes;
+        }
+        if (typeof args.timezone === 'string' && args.timezone.trim()) updates.timezone = args.timezone.trim().slice(0, 64);
+        if (typeof args.notes === 'string') updates.notes = args.notes.slice(0, 2000);
+        if (typeof args.url === 'string') updates.url = fsHelper.sanitizeHttpUrl(args.url);
+        if (ALLOWED_RECURRENCE.has(args.recurrence)) updates.recurrence = args.recurrence;
+        const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/events/${encodeURIComponent(args.id)}`, updates, existing.updateTime);
+        return { ok: true, event: saved.data };
     }
 
     if (name === 'delete_event') {
-        const date = String(args.date || '').trim();
-        const dayList = Array.isArray(events[date]) ? [...events[date]] : [];
-        let idx = typeof args.index === 'number' ? args.index : -1;
-        if (idx < 0 && args.title) {
-            const q = String(args.title).trim().toLowerCase();
-            idx = dayList.findIndex(e => String(e.title || '').toLowerCase() === q);
-            if (idx < 0) idx = dayList.findIndex(e => String(e.title || '').toLowerCase().includes(q));
-        }
-        if (idx < 0 || idx >= dayList.length) throw new Error('Event not found');
-        const [removed] = dayList.splice(idx, 1);
-        if (dayList.length === 0) {
-            delete events[date];
-        } else {
-            events[date] = dayList;
-        }
-        await patchUserFields(projectId, accessToken, uid, { events });
-        return { ok: true, date, deleted: removed };
+        if (!args.id) throw new Error('id is required');
+        const deleted = await fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/events/${encodeURIComponent(args.id)}`);
+        if (!deleted) throw new Error('Event not found');
+        return { ok: true, deletedId: args.id };
     }
 
     if (name === 'list_memories') {
-        return { memories };
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/memories`);
+        return { memories: docs.map(d => ({ id: d.id, text: d.data.text || '' })) };
     }
 
     if (name === 'add_memory') {
         const text = String(args.text || '').trim().slice(0, 300);
         if (!text) throw new Error('Memory text is required');
-        if (!memories.includes(text)) {
-            memories.push(text);
-            aiSettings.memories = memories;
-            await patchUserFields(projectId, accessToken, uid, { aiSettings });
-        }
-        return { ok: true, memories };
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/memories`);
+        const existing = docs.find(d => String(d.data.text || '').toLowerCase() === text.toLowerCase());
+        if (existing) return { ok: true, memory: existing.data };
+        const id = fsHelper.makeId('mem');
+        const mem = { id, text, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/memories/${encodeURIComponent(id)}`, mem);
+        return { ok: true, memory: mem };
     }
 
     if (name === 'delete_memory') {
-        const q = String(args.text || '').trim().toLowerCase();
-        if (!q) throw new Error('Memory match text is required');
-        const filtered = memories.filter(m => !String(m).toLowerCase().includes(q));
-        aiSettings.memories = filtered;
-        await patchUserFields(projectId, accessToken, uid, { aiSettings });
-        return { ok: true, removedCount: memories.length - filtered.length, memories: filtered };
+        if (args.id) {
+            const deleted = await fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/memories/${encodeURIComponent(args.id)}`);
+            if (!deleted) throw new Error('Memory not found');
+            return { ok: true, deletedId: args.id };
+        }
+        if (args.exactText) {
+            const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/memories`);
+            const q = String(args.exactText).trim().toLowerCase();
+            const match = docs.find(d => String(d.data.text || '').trim().toLowerCase() === q);
+            if (!match) throw new Error('Memory not found by exact text match');
+            await fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/memories/${encodeURIComponent(match.docId)}`);
+            return { ok: true, deletedId: match.id };
+        }
+        throw new Error('Provide id or exactText to delete a memory');
+    }
+
+    if (name === 'list_notes') {
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/notes`);
+        let notes = docs.map(d => d.data);
+        if (args.folder) {
+            const fq = String(args.folder).trim().toLowerCase();
+            notes = notes.filter(n => String(n.folder || '').toLowerCase() === fq);
+        }
+        if (args.tag) {
+            const tq = String(args.tag).trim().toLowerCase();
+            notes = notes.filter(n => Array.isArray(n.tags) && n.tags.some(t => String(t).toLowerCase() === tq));
+        }
+        return {
+            notes: notes.map(n => ({
+                id: n.id,
+                title: n.title || 'Untitled Note',
+                folder: n.folder || 'General',
+                tags: Array.isArray(n.tags) ? n.tags : [],
+                backlinks: extractBacklinks(n.content),
+                updatedAt: n.updatedAt || '',
+                ...(args.summaryOnly ? {} : { content: n.content || '' })
+            }))
+        };
+    }
+
+    if (name === 'get_note') {
+        if (!args.id) throw new Error('id is required');
+        const doc = await fsHelper.getDoc(projectId, accessToken, `users/${uidEnc}/notes/${encodeURIComponent(args.id)}`);
+        if (!doc) throw new Error('Note not found');
+        return { note: { ...doc.data, backlinks: extractBacklinks(doc.data.content) } };
+    }
+
+    if (name === 'create_note') {
+        const title = String(args.title || '').trim().slice(0, 160);
+        if (!title) throw new Error('Note title is required');
+        const id = fsHelper.makeId('note');
+        const note = {
+            id,
+            title,
+            folder: String(args.folder || 'General').trim().slice(0, 60) || 'General',
+            tags: Array.isArray(args.tags) ? args.tags.map(t => String(t).trim().slice(0, 32)).filter(Boolean) : [],
+            content: typeof args.content === 'string' ? args.content.slice(0, 50000) : '',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+        };
+        await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/notes/${encodeURIComponent(id)}`, note);
+        return { ok: true, note: { ...note, backlinks: extractBacklinks(note.content) } };
+    }
+
+    if (name === 'update_note') {
+        if (!args.id) throw new Error('id is required');
+        const existing = await fsHelper.getDoc(projectId, accessToken, `users/${uidEnc}/notes/${encodeURIComponent(args.id)}`);
+        if (!existing) throw new Error('Note not found');
+        const updates = { updatedAt: new Date().toISOString() };
+        if (typeof args.title === 'string' && args.title.trim()) updates.title = args.title.trim().slice(0, 160);
+        if (typeof args.folder === 'string' && args.folder.trim()) updates.folder = args.folder.trim().slice(0, 60);
+        if (Array.isArray(args.tags)) {
+            updates.tags = args.tags.map(t => String(t).trim().slice(0, 32)).filter(Boolean);
+        }
+        if (typeof args.content === 'string') {
+            updates.content = args.content.slice(0, 50000);
+        } else if (typeof args.appendContent === 'string' && args.appendContent.trim()) {
+            const cur = typeof existing.data.content === 'string' ? existing.data.content : '';
+            updates.content = (cur ? `${cur}\n\n${args.appendContent}` : args.appendContent).slice(0, 50000);
+        }
+        const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/notes/${encodeURIComponent(args.id)}`, updates, existing.updateTime);
+        return { ok: true, note: { ...saved.data, backlinks: extractBacklinks(saved.data.content) } };
+    }
+
+    if (name === 'delete_note') {
+        if (!args.id) throw new Error('id is required');
+        const deleted = await fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/notes/${encodeURIComponent(args.id)}`);
+        if (!deleted) throw new Error('Note not found');
+        return { ok: true, deletedId: args.id };
+    }
+
+    if (name === 'get_agenda') {
+        const refDate = args.date && fsHelper.isValidCalendarDate(args.date) ? args.date : new Date().toISOString().slice(0, 10);
+        const [eventDocs, todoDocs, projDocs] = await Promise.all([
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/events`),
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/todos`),
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`)
+        ]);
+        const todayEvents = eventDocs.map(d => d.data).filter(e => e.date === refDate);
+        const priorityTodos = todoDocs.map(d => d.data).filter(t =>
+            !t.completed && (t.priority === 'high' || (t.dueDate && t.dueDate <= refDate))
+        );
+        const projectTasksDue = [];
+        projDocs.map(d => d.data).filter(p => (p.status || 'active') !== 'archived').forEach(p => {
+            (Array.isArray(p.tasks) ? p.tasks : []).forEach(t => {
+                if (!t.completed && t.status !== 'done' && (t.priority === 'high' || (t.dueDate && t.dueDate <= refDate))) {
+                    projectTasksDue.push({
+                        projectId: p.id,
+                        projectSlug: fsHelper.getProjectSlug(p),
+                        projectTitle: p.title,
+                        taskId: t.id,
+                        text: t.text,
+                        priority: t.priority || 'medium',
+                        dueDate: t.dueDate || ''
+                    });
+                }
+            });
+        });
+        return {
+            date: refDate,
+            events: todayEvents,
+            priorityTodos,
+            priorityProjectTasks: projectTasksDue
+        };
+    }
+
+    if (name === 'search_all') {
+        const q = String(args.query || '').trim().toLowerCase();
+        if (!q) throw new Error('query is required');
+        const [todoDocs, projDocs, eventDocs, memDocs, noteDocs] = await Promise.all([
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/todos`),
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`),
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/events`),
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/memories`),
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/notes`)
+        ]);
+
+        const todos = todoDocs.map(d => d.data).filter(t => String(t.text || '').toLowerCase().includes(q));
+        const projects = [];
+        const projectTasks = [];
+        projDocs.map(d => d.data).forEach(p => {
+            if (
+                String(p.title || '').toLowerCase().includes(q) ||
+                String(p.description || '').toLowerCase().includes(q) ||
+                String(p.notes || '').toLowerCase().includes(q) ||
+                (Array.isArray(p.tags) && p.tags.some(t => String(t).toLowerCase().includes(q)))
+            ) {
+                projects.push(summarizeProject(p, true));
+            }
+            (Array.isArray(p.tasks) ? p.tasks : []).forEach(t => {
+                if (String(t.text || '').toLowerCase().includes(q) || String(t.notes || '').toLowerCase().includes(q)) {
+                    projectTasks.push({ projectSlug: fsHelper.getProjectSlug(p), task: t });
+                }
+            });
+        });
+        const events = eventDocs.map(d => d.data).filter(e =>
+            String(e.title || '').toLowerCase().includes(q) || String(e.notes || '').toLowerCase().includes(q)
+        );
+        const memories = memDocs.map(d => d.data).filter(m => String(m.text || '').toLowerCase().includes(q));
+        const notes = noteDocs.map(d => d.data).filter(n =>
+            String(n.title || '').toLowerCase().includes(q) ||
+            String(n.content || '').toLowerCase().includes(q) ||
+            (Array.isArray(n.tags) && n.tags.some(t => String(t).toLowerCase().includes(q)))
+        ).map(n => ({ id: n.id, title: n.title, folder: n.folder || 'General' }));
+
+        return { query: args.query, todos, projects, projectTasks, events, memories, notes };
+    }
+
+    if (name === 'batch_mutate') {
+        const ops = Array.isArray(args.operations) ? args.operations.slice(0, 20) : [];
+        const results = [];
+        for (const op of ops) {
+            if (!op || !op.tool || op.tool === 'batch_mutate') {
+                results.push({ tool: op?.tool || 'unknown', ok: false, error: 'Invalid nested operation' });
+                continue;
+            }
+            try {
+                const res = await executeTool(op.tool, op.arguments || {}, ctx);
+                results.push({ tool: op.tool, ok: true, result: res });
+            } catch (err) {
+                results.push({ tool: op.tool, ok: false, error: err.message || 'Failed' });
+            }
+        }
+        return { ok: true, results };
     }
 
     throw new Error(`Unknown tool: ${name}`);
 }
 
-const RESOURCES = [
-    { uri: 'easythere://todos', name: 'To-Do List', mimeType: 'application/json' },
-    { uri: 'easythere://projects', name: 'Projects', mimeType: 'application/json' },
-    { uri: 'easythere://events', name: 'Calendar Events', mimeType: 'application/json' },
-    { uri: 'easythere://memories', name: 'AI Memories', mimeType: 'application/json' }
+const PROMPTS = [
+    {
+        name: 'daily_standup',
+        description: 'Summarize today events, overdue items, and top priorities for a daily standup.',
+        arguments: [{ name: 'date', description: 'Optional YYYY-MM-DD', required: false }]
+    },
+    {
+        name: 'break_down_project',
+        description: 'Break an active project into actionable tasks with deadlines and priorities.',
+        arguments: [{ name: 'project', description: 'Project id or slug', required: true }]
+    },
+    {
+        name: 'weekly_review',
+        description: 'Review active projects, completed tasks, notes, and upcoming deadlines.',
+        arguments: []
+    }
 ];
 
 async function handleJsonRpcMessage(msg, ctx) {
@@ -787,9 +1093,7 @@ async function handleJsonRpcMessage(msg, ctx) {
         };
     }
 
-    if (msg.method.startsWith('notifications/')) {
-        return null;
-    }
+    if (msg.method.startsWith('notifications/')) return null;
 
     const id = msg.id !== undefined ? msg.id : null;
     const params = msg.params && typeof msg.params === 'object' ? msg.params : {};
@@ -804,29 +1108,73 @@ async function handleJsonRpcMessage(msg, ctx) {
                 protocolVersion: supported,
                 capabilities: {
                     tools: { listChanged: false },
-                    resources: { subscribe: false, listChanged: false }
+                    resources: { subscribe: false, listChanged: false },
+                    prompts: { listChanged: false }
                 },
-                serverInfo: {
-                    name: 'easy-there-mcp',
-                    version: '1.0.0'
-                }
+                serverInfo: { name: 'easy-there-mcp', version: '2.0.0' },
+                instructions: 'Always use strict YYYY-MM-DD calendar dates, 24h HH:MM times, and IANA timezone strings (e.g. Asia/Kolkata, UTC). Prefer immutable IDs (todo_..., evt_..., mem_..., proj_..., task_..., note_...) or project slugs over titles. On projects and notes, use appendNotes/appendContent instead of overwriting full Markdown unless intentionally replacing all content. Prefer archive_project over delete_project.'
             }
         };
     }
 
-    if (msg.method === 'ping') {
-        return { jsonrpc: '2.0', id, result: {} };
-    }
+    if (msg.method === 'ping') return { jsonrpc: '2.0', id, result: {} };
+    if (msg.method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
+    if (msg.method === 'prompts/list') return { jsonrpc: '2.0', id, result: { prompts: PROMPTS } };
 
-    if (msg.method === 'tools/list') {
-        return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
+    if (msg.method === 'prompts/get') {
+        const pName = params.name;
+        const pArgs = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+        if (pName === 'daily_standup') {
+            const agenda = await executeTool('get_agenda', { date: pArgs.date }, ctx);
+            return {
+                jsonrpc: '2.0',
+                id,
+                result: {
+                    description: 'Daily standup summary',
+                    messages: [{
+                        role: 'user',
+                        content: { type: 'text', text: `Create a crisp daily standup plan from this Easy There agenda:\n${JSON.stringify(agenda, null, 2)}` }
+                    }]
+                }
+            };
+        }
+        if (pName === 'break_down_project') {
+            const proj = await executeTool('get_project', { project: pArgs.project }, ctx);
+            return {
+                jsonrpc: '2.0',
+                id,
+                result: {
+                    description: 'Break down project tasks',
+                    messages: [{
+                        role: 'user',
+                        content: { type: 'text', text: `Review this project and propose prioritized tasks with due dates:\n${JSON.stringify(proj, null, 2)}` }
+                    }]
+                }
+            };
+        }
+        if (pName === 'weekly_review') {
+            const [projects, todos] = await Promise.all([
+                executeTool('list_projects', { summaryOnly: false }, ctx),
+                executeTool('list_todos', {}, ctx)
+            ]);
+            return {
+                jsonrpc: '2.0',
+                id,
+                result: {
+                    description: 'Weekly productivity review',
+                    messages: [{
+                        role: 'user',
+                        content: { type: 'text', text: `Conduct a weekly review based on these projects and todos:\n${JSON.stringify({ projects, todos }, null, 2)}` }
+                    }]
+                }
+            };
+        }
+        return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Prompt not found' } };
     }
 
     if (msg.method === 'tools/call') {
-        const toolName = params.name;
-        const toolArgs = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
         try {
-            const output = await executeTool(toolName, toolArgs, ctx);
+            const output = await executeTool(params.name, params.arguments || {}, ctx);
             return {
                 jsonrpc: '2.0',
                 id,
@@ -848,27 +1196,62 @@ async function handleJsonRpcMessage(msg, ctx) {
     }
 
     if (msg.method === 'resources/list') {
-        return { jsonrpc: '2.0', id, result: { resources: RESOURCES } };
+        await fsHelper.ensureMigrated(ctx.projectId, ctx.accessToken, ctx.uid);
+        const uidEnc = encodeURIComponent(ctx.uid);
+        const [projDocs, noteDocs] = await Promise.all([
+            fsHelper.listCollection(ctx.projectId, ctx.accessToken, `users/${uidEnc}/projects`),
+            fsHelper.listCollection(ctx.projectId, ctx.accessToken, `users/${uidEnc}/notes`)
+        ]);
+        const resources = [
+            { uri: 'easythere://todos', name: 'To-Do List', mimeType: 'application/json' },
+            { uri: 'easythere://projects', name: 'Projects Summary', mimeType: 'application/json' },
+            { uri: 'easythere://events', name: 'Calendar Events', mimeType: 'application/json' },
+            { uri: 'easythere://memories', name: 'AI Memories', mimeType: 'application/json' },
+            { uri: 'easythere://notes', name: 'Standalone Notes', mimeType: 'application/json' }
+        ];
+        projDocs.forEach(d => {
+            const slug = fsHelper.getProjectSlug(d.data);
+            resources.push({ uri: `easythere://projects/${slug}`, name: `Project: ${d.data.title}`, mimeType: 'application/json' });
+        });
+        noteDocs.forEach(d => {
+            resources.push({ uri: `easythere://notes/${d.id}`, name: `Note: ${d.data.title || d.id}`, mimeType: 'text/markdown' });
+        });
+        return { jsonrpc: '2.0', id, result: { resources } };
     }
 
     if (msg.method === 'resources/read') {
-        const uri = params.uri;
-        const userDoc = (await getFirestoreDoc(ctx.projectId, ctx.accessToken, `users/${encodeURIComponent(ctx.uid)}`)) || {};
-        let payload = null;
-        if (uri === 'easythere://todos') payload = userDoc.todos || [];
-        else if (uri === 'easythere://projects') payload = userDoc.projects || [];
-        else if (uri === 'easythere://events') payload = userDoc.events || {};
-        else if (uri === 'easythere://memories') payload = userDoc.aiSettings?.memories || [];
-        else {
-            return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Resource not found' } };
+        const uri = String(params.uri || '');
+        if (uri === 'easythere://todos') {
+            const data = await executeTool('list_todos', {}, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
         }
-        return {
-            jsonrpc: '2.0',
-            id,
-            result: {
-                contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(payload, null, 2) }]
-            }
-        };
+        if (uri === 'easythere://projects') {
+            const data = await executeTool('list_projects', { summaryOnly: true }, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
+        }
+        if (uri.startsWith('easythere://projects/')) {
+            const slug = uri.slice('easythere://projects/'.length);
+            const data = await executeTool('get_project', { project: slug }, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
+        }
+        if (uri === 'easythere://events') {
+            const data = await executeTool('list_events', {}, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
+        }
+        if (uri === 'easythere://memories') {
+            const data = await executeTool('list_memories', {}, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
+        }
+        if (uri === 'easythere://notes') {
+            const data = await executeTool('list_notes', { summaryOnly: true }, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
+        }
+        if (uri.startsWith('easythere://notes/')) {
+            const noteId = uri.slice('easythere://notes/'.length);
+            const data = await executeTool('get_note', { id: noteId }, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'text/markdown', text: data.note.content || '' }] } };
+        }
+        return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Resource not found' } };
     }
 
     return {
@@ -885,20 +1268,14 @@ module.exports = async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Methods', 'POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id');
 
-    if (req.method === 'OPTIONS') {
-        return res.status(204).end();
-    }
-
-    if (req.method === 'DELETE') {
-        return res.status(200).json({ ok: true });
-    }
-
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method === 'DELETE') return res.status(200).json({ ok: true });
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST, DELETE, OPTIONS');
         return res.status(405).json({ error: 'Method not allowed' });
     }
 
-    const sa = getServiceAccountConfig();
+    const sa = fsHelper.getServiceAccountConfig();
     if (!sa) {
         return res.status(503).json({
             jsonrpc: '2.0',
@@ -909,7 +1286,7 @@ module.exports = async function handler(req, res) {
 
     let accessToken;
     try {
-        accessToken = await getAccessToken(sa);
+        accessToken = await fsHelper.getAccessToken(sa);
     } catch (e) {
         return res.status(503).json({
             jsonrpc: '2.0',
@@ -918,10 +1295,13 @@ module.exports = async function handler(req, res) {
         });
     }
 
-    const projectId = sa.project_id || 'easy-there-7901';
-    let uid = null;
+    const projectId = sa.project_id || fsHelper.PROJECT_ID;
+    const authHeader = req.headers.authorization || '';
+    const rawToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+    let authResult = null;
     try {
-        uid = await authenticateBearer(req, projectId, accessToken);
+        authResult = await fsHelper.authenticateMcpToken(rawToken, projectId, accessToken);
     } catch (e) {
         return res.status(500).json({
             jsonrpc: '2.0',
@@ -930,17 +1310,20 @@ module.exports = async function handler(req, res) {
         });
     }
 
-    if (!uid) {
+    if (!authResult || authResult.expired || !authResult.uid) {
         res.setHeader('WWW-Authenticate', 'Bearer');
         return res.status(401).json({
             jsonrpc: '2.0',
             id: null,
-            error: { code: -32001, message: 'Unauthorized: valid Easy There MCP Bearer token required' }
+            error: {
+                code: -32001,
+                message: authResult && authResult.expired ? 'Unauthorized: MCP token expired' : 'Unauthorized: valid Easy There MCP Bearer token required'
+            }
         });
     }
 
+    const ctx = { projectId, accessToken, uid: authResult.uid, scope: authResult.scope };
     const body = req.body;
-    const ctx = { projectId, accessToken, uid };
 
     if (Array.isArray(body)) {
         const responses = [];
@@ -948,15 +1331,11 @@ module.exports = async function handler(req, res) {
             const resp = await handleJsonRpcMessage(item, ctx);
             if (resp !== null) responses.push(resp);
         }
-        if (responses.length === 0) {
-            return res.status(202).end();
-        }
+        if (responses.length === 0) return res.status(202).end();
         return res.status(200).json(responses);
     }
 
     const resp = await handleJsonRpcMessage(body, ctx);
-    if (resp === null) {
-        return res.status(202).end();
-    }
+    if (resp === null) return res.status(202).end();
     return res.status(200).json(resp);
 };

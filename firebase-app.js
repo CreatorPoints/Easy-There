@@ -14,8 +14,25 @@ const GCAL_TOKEN_KEY = "easy_there_gcal_token";
 let auth = null;
 let db = null;
 let currentUser = null;
-let unsubscribeUserSnapshot = null;
+let unsubscribers = [];
 const userListeners = [];
+const knownSubDocs = {
+    todos: new Map(),
+    projects: new Map(),
+    events: new Map(),
+    memories: new Map(),
+    notes: new Map()
+};
+const hydratedSubcollections = new Set();
+
+function makeClientId(prefix) {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes).map(function(b) {
+        return b.toString(16).padStart(2, "0");
+    }).join("");
+    return `${prefix}_${Date.now()}_${hex}`;
+}
 
 function getDb() {
     if (!currentUser || typeof firebase === "undefined") return null;
@@ -30,6 +47,445 @@ function getDb() {
         }
     }
     return db;
+}
+
+function resetKnownCache() {
+    Object.keys(knownSubDocs).forEach(function(k) {
+        knownSubDocs[k].clear();
+    });
+    hydratedSubcollections.clear();
+}
+
+function stopRealtimeUserSync() {
+    unsubscribers.forEach(function(fn) {
+        if (typeof fn === "function") {
+            try {
+                fn();
+            } catch (e) {}
+        }
+    });
+    unsubscribers = [];
+    resetKnownCache();
+}
+
+function normalizeTodoDoc(item) {
+    const id = item && item.id ? String(item.id) : makeClientId("todo");
+    const priority = ["low", "medium", "high"].includes(item?.priority) ? item.priority : "medium";
+    const recurrence = ["none", "daily", "weekly", "monthly"].includes(item?.recurrence) ? item.recurrence : "none";
+    return {
+        id: id,
+        text: String(item?.text || "").trim(),
+        completed: Boolean(item?.completed),
+        priority: priority,
+        dueDate: typeof item?.dueDate === "string" ? item.dueDate : "",
+        recurrence: recurrence,
+        createdAt: item?.createdAt || new Date().toISOString(),
+        updatedAt: item?.updatedAt || new Date().toISOString()
+    };
+}
+
+function normalizeProjectDoc(proj) {
+    const id = proj && proj.id ? String(proj.id) : makeClientId("proj");
+    const title = String(proj?.title || "Untitled Project").trim();
+    const fallbackSlug = title.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-_]/g, "").replace(/-+/g, "-").replace(/^-|-$/g, "") || "project";
+    return {
+        ...proj,
+        id: id,
+        title: title,
+        slug: proj?.slug || fallbackSlug,
+        slugHistory: Array.isArray(proj?.slugHistory) ? proj.slugHistory : [],
+        status: ["planning", "active", "paused", "completed", "archived"].includes(proj?.status) ? proj.status : "active",
+        priority: ["low", "medium", "high"].includes(proj?.priority) ? proj.priority : "medium",
+        dueDate: typeof proj?.dueDate === "string" ? proj.dueDate : "",
+        tags: Array.isArray(proj?.tags) ? proj.tags : [],
+        links: proj?.links && typeof proj.links === "object" ? {
+            repoUrl: String(proj.links.repoUrl || ""),
+            liveUrl: String(proj.links.liveUrl || ""),
+            docsUrl: String(proj.links.docsUrl || "")
+        } : { repoUrl: "", liveUrl: "", docsUrl: "" },
+        notes: typeof proj?.notes === "string" ? proj.notes : "",
+        tasks: Array.isArray(proj?.tasks) ? proj.tasks : [],
+        updatedAt: proj?.updatedAt || new Date().toISOString()
+    };
+}
+
+function normalizeMemoryDoc(mem) {
+    if (typeof mem === "string") {
+        return {
+            id: makeClientId("mem"),
+            text: mem.trim(),
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+        };
+    }
+    return {
+        id: mem && mem.id ? String(mem.id) : makeClientId("mem"),
+        text: String(mem?.text || "").trim(),
+        createdAt: mem?.createdAt || new Date().toISOString(),
+        updatedAt: mem?.updatedAt || new Date().toISOString()
+    };
+}
+
+function normalizeNoteDoc(note) {
+    return {
+        id: note && note.id ? String(note.id) : makeClientId("note"),
+        title: String(note?.title || "Untitled Note").trim() || "Untitled Note",
+        folder: String(note?.folder || "General").trim() || "General",
+        tags: Array.isArray(note?.tags) ? note.tags : [],
+        content: typeof note?.content === "string" ? note.content : "",
+        createdAt: note?.createdAt || new Date().toISOString(),
+        updatedAt: note?.updatedAt || new Date().toISOString()
+    };
+}
+
+function normalizeEventDoc(dateKey, ev) {
+    return {
+        id: ev && ev.id ? String(ev.id) : makeClientId("evt"),
+        date: dateKey,
+        title: String(ev?.title || "Event"),
+        time: ev?.time || "All Day",
+        startMinutes: typeof ev?.startMinutes === "number" ? ev.startMinutes : null,
+        endMinutes: typeof ev?.endMinutes === "number" ? ev.endMinutes : null,
+        timezone: ev?.timezone || (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
+        notes: typeof ev?.notes === "string" ? ev.notes : "",
+        url: typeof ev?.url === "string" ? ev.url : "",
+        recurrence: ["none", "daily", "weekly", "monthly"].includes(ev?.recurrence) ? ev.recurrence : "none",
+        googleEventId: typeof ev?.googleEventId === "string" ? ev.googleEventId : "",
+        source: ev?.source || "manual",
+        updatedAt: ev?.updatedAt || new Date().toISOString()
+    };
+}
+
+function flattenEventsMap(eventsMap) {
+    const docs = [];
+    if (!eventsMap || typeof eventsMap !== "object") return docs;
+    Object.entries(eventsMap).forEach(function([dateKey, list]) {
+        if (!Array.isArray(list)) return;
+        list.forEach(function(ev) {
+            if (!ev || typeof ev !== "object") return;
+            docs.push(normalizeEventDoc(dateKey, ev));
+        });
+    });
+    return docs;
+}
+
+function groupEventsList(docs) {
+    const grouped = {};
+    docs.forEach(function(ev) {
+        if (!ev || !ev.date) return;
+        if (!grouped[ev.date]) grouped[ev.date] = [];
+        grouped[ev.date].push(ev);
+    });
+    Object.keys(grouped).forEach(function(dateKey) {
+        grouped[dateKey].sort(function(a, b) {
+            return (a.startMinutes ?? 1441) - (b.startMinutes ?? 1441);
+        });
+    });
+    return grouped;
+}
+
+function sortByCreatedOrUpdated(list) {
+    return list.slice().sort(function(a, b) {
+        const ka = a.createdAt || a.updatedAt || "";
+        const kb = b.createdAt || b.updatedAt || "";
+        return ka.localeCompare(kb);
+    });
+}
+
+async function migrateLegacyRootData(database, user, rootData) {
+    if (!rootData || rootData.migratedV2) return;
+    const ops = [];
+    const userRef = database.collection("users").doc(user.uid);
+
+    if (Array.isArray(rootData.todos)) {
+        rootData.todos.forEach(function(t) {
+            const doc = normalizeTodoDoc(t);
+            ops.push({ type: "set", ref: userRef.collection("todos").doc(doc.id), data: doc });
+        });
+    }
+    if (Array.isArray(rootData.projects)) {
+        rootData.projects.forEach(function(p) {
+            const doc = normalizeProjectDoc(p);
+            ops.push({ type: "set", ref: userRef.collection("projects").doc(doc.id), data: doc });
+        });
+    }
+    if (rootData.events && typeof rootData.events === "object") {
+        flattenEventsMap(rootData.events).forEach(function(ev) {
+            ops.push({ type: "set", ref: userRef.collection("events").doc(ev.id), data: ev });
+        });
+    }
+    if (rootData.aiSettings && Array.isArray(rootData.aiSettings.memories)) {
+        rootData.aiSettings.memories.forEach(function(m) {
+            const doc = normalizeMemoryDoc(m);
+            if (doc.text) {
+                ops.push({ type: "set", ref: userRef.collection("memories").doc(doc.id), data: doc });
+            }
+        });
+    }
+
+    for (let i = 0; i < ops.length; i += 400) {
+        const batch = database.batch();
+        ops.slice(i, i + 400).forEach(function(op) {
+            batch.set(op.ref, op.data, { merge: true });
+        });
+        await batch.commit();
+    }
+
+    await userRef.set({
+        migratedV2: true,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+}
+
+function handleRootDocSnapshot(database, user, doc) {
+    if (!doc.exists || doc.metadata.hasPendingWrites) return;
+    const data = doc.data() || {};
+
+    if (!data.migratedV2 && (Array.isArray(data.todos) || Array.isArray(data.projects) || data.events || (data.aiSettings && Array.isArray(data.aiSettings.memories)))) {
+        migrateLegacyRootData(database, user, data).catch(function() {});
+    }
+
+    if (data.aiSettings && typeof data.aiSettings === "object") {
+        let aiChanged = false;
+        if (data.aiSettings.personality && data.aiSettings.personality !== localStorage.getItem("easy_there_ai_personality")) {
+            try {
+                localStorage.setItem("easy_there_ai_personality", data.aiSettings.personality);
+            } catch (e) {}
+            aiChanged = true;
+        }
+        if (data.aiSettings.customPersonality !== undefined && data.aiSettings.customPersonality !== localStorage.getItem("easy_there_ai_custom_instructions")) {
+            try {
+                localStorage.setItem("easy_there_ai_custom_instructions", data.aiSettings.customPersonality);
+            } catch (e) {}
+            aiChanged = true;
+        }
+        if (aiChanged && window.EasyThereAI && window.EasyThereAI.reloadSettings) {
+            window.EasyThereAI.reloadSettings();
+        }
+    }
+
+    if (data.integrations && data.integrations.github) {
+        const ghStr = JSON.stringify(data.integrations.github);
+        if (ghStr !== localStorage.getItem("easy_there_github_data")) {
+            try {
+                localStorage.setItem("easy_there_github_data", ghStr);
+            } catch (e) {}
+        }
+    }
+}
+
+function attachSubcollectionListener(database, user, subName, onDocsReady) {
+    const ref = database.collection("users").doc(user.uid).collection(subName);
+    const unsub = ref.onSnapshot(function(snapshot) {
+        const docs = [];
+        const map = knownSubDocs[subName];
+        map.clear();
+        snapshot.forEach(function(doc) {
+            const item = { ...(doc.data() || {}), id: doc.id };
+            docs.push(item);
+            map.set(doc.id, JSON.stringify(item));
+        });
+        hydratedSubcollections.add(subName);
+
+        if (snapshot.metadata.hasPendingWrites) return;
+        onDocsReady(docs);
+    }, function() {});
+    unsubscribers.push(unsub);
+}
+
+function startRealtimeUserSync(user) {
+    stopRealtimeUserSync();
+    const database = getDb();
+    if (!database || !user) return;
+
+    const rootUnsub = database.collection("users").doc(user.uid).onSnapshot(function(doc) {
+        handleRootDocSnapshot(database, user, doc);
+    }, function() {});
+    unsubscribers.push(rootUnsub);
+
+    attachSubcollectionListener(database, user, "todos", function(docs) {
+        const sorted = sortByCreatedOrUpdated(docs);
+        const nextStr = JSON.stringify(sorted);
+        if (nextStr !== localStorage.getItem("easy_there_todos")) {
+            try {
+                localStorage.setItem("easy_there_todos", nextStr);
+            } catch (e) {}
+            if (window.EasyThereTodo && window.EasyThereTodo.reload) {
+                window.EasyThereTodo.reload();
+            }
+            if (window.EasyThereAI && window.EasyThereAI.refreshInsights) {
+                window.EasyThereAI.refreshInsights();
+            }
+        }
+    });
+
+    attachSubcollectionListener(database, user, "projects", function(docs) {
+        const sorted = sortByCreatedOrUpdated(docs).reverse();
+        const nextStr = JSON.stringify(sorted);
+        if (nextStr !== localStorage.getItem("easy_there_projects")) {
+            try {
+                localStorage.setItem("easy_there_projects", nextStr);
+            } catch (e) {}
+            if (window.EasyThereProjects && window.EasyThereProjects.reload) {
+                window.EasyThereProjects.reload();
+            }
+            if (window.EasyThereAI && window.EasyThereAI.refreshInsights) {
+                window.EasyThereAI.refreshInsights();
+            }
+        }
+    });
+
+    attachSubcollectionListener(database, user, "events", function(docs) {
+        const grouped = groupEventsList(docs);
+        const nextStr = JSON.stringify(grouped);
+        if (nextStr !== localStorage.getItem("easy_there_calendar_events")) {
+            try {
+                localStorage.setItem("easy_there_calendar_events", nextStr);
+            } catch (e) {}
+            if (window.EasyThereCalendar && window.EasyThereCalendar.reload) {
+                window.EasyThereCalendar.reload();
+            }
+            if (window.EasyThereAI && window.EasyThereAI.refreshInsights) {
+                window.EasyThereAI.refreshInsights();
+            }
+        }
+    });
+
+    attachSubcollectionListener(database, user, "memories", function(docs) {
+        const sorted = sortByCreatedOrUpdated(docs);
+        const nextStr = JSON.stringify(sorted);
+        if (nextStr !== localStorage.getItem("easy_there_ai_memories")) {
+            try {
+                localStorage.setItem("easy_there_ai_memories", nextStr);
+            } catch (e) {}
+            if (window.EasyThereAI && window.EasyThereAI.reloadSettings) {
+                window.EasyThereAI.reloadSettings();
+            }
+        }
+    });
+
+    attachSubcollectionListener(database, user, "notes", function(docs) {
+        const sorted = docs.slice().sort(function(a, b) {
+            return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+        });
+        const nextStr = JSON.stringify(sorted);
+        if (nextStr !== localStorage.getItem("easy_there_notes")) {
+            try {
+                localStorage.setItem("easy_there_notes", nextStr);
+            } catch (e) {}
+            if (window.EasyThereNotes && window.EasyThereNotes.reload) {
+                window.EasyThereNotes.reload();
+            }
+        }
+    });
+}
+
+async function diffSyncSubcollection(subName, docsList) {
+    const database = getDb();
+    if (!database || !currentUser) return;
+    try {
+        const colRef = database.collection("users").doc(currentUser.uid).collection(subName);
+        const map = knownSubDocs[subName];
+
+        if (!hydratedSubcollections.has(subName)) {
+            const snap = await colRef.get();
+            map.clear();
+            snap.forEach(function(doc) {
+                map.set(doc.id, JSON.stringify({ ...(doc.data() || {}), id: doc.id }));
+            });
+            hydratedSubcollections.add(subName);
+        }
+
+        const nextMap = new Map();
+        docsList.forEach(function(doc) {
+            nextMap.set(doc.id, doc);
+        });
+
+        const ops = [];
+        nextMap.forEach(function(docObj, id) {
+            const serialized = JSON.stringify(docObj);
+            if (map.get(id) !== serialized) {
+                ops.push({ type: "set", ref: colRef.doc(id), data: docObj, id: id, serialized: serialized });
+            }
+        });
+        map.forEach(function(_, id) {
+            if (!nextMap.has(id)) {
+                ops.push({ type: "delete", ref: colRef.doc(id), id: id });
+            }
+        });
+
+        if (ops.length === 0) return;
+
+        for (let i = 0; i < ops.length; i += 400) {
+            const batch = database.batch();
+            const chunk = ops.slice(i, i + 400);
+            chunk.forEach(function(op) {
+                if (op.type === "set") {
+                    batch.set(op.ref, op.data);
+                } else {
+                    batch.delete(op.ref);
+                }
+            });
+            await batch.commit();
+            chunk.forEach(function(op) {
+                if (op.type === "set") {
+                    map.set(op.id, op.serialized);
+                } else {
+                    map.delete(op.id);
+                }
+            });
+        }
+    } catch (e) {
+        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
+            db = null;
+        }
+    }
+}
+
+async function fetchSubcollection(subName, normalizer) {
+    const database = getDb();
+    if (!database || !currentUser) return null;
+    try {
+        const colRef = database.collection("users").doc(currentUser.uid).collection(subName);
+        const snap = await colRef.get();
+        if (snap.empty) {
+            const rootDoc = await database.collection("users").doc(currentUser.uid).get();
+            if (rootDoc.exists) {
+                await migrateLegacyRootData(database, currentUser, rootDoc.data());
+                const postSnap = await colRef.get();
+                if (!postSnap.empty) {
+                    const migrated = [];
+                    const map = knownSubDocs[subName];
+                    map.clear();
+                    postSnap.forEach(function(d) {
+                        const obj = normalizer ? normalizer({ ...(d.data() || {}), id: d.id }) : { ...(d.data() || {}), id: d.id };
+                        migrated.push(obj);
+                        map.set(d.id, JSON.stringify(obj));
+                    });
+                    hydratedSubcollections.add(subName);
+                    return migrated;
+                }
+            }
+            hydratedSubcollections.add(subName);
+            knownSubDocs[subName].clear();
+            return [];
+        }
+        const list = [];
+        const map = knownSubDocs[subName];
+        map.clear();
+        snap.forEach(function(d) {
+            const obj = normalizer ? normalizer({ ...(d.data() || {}), id: d.id }) : { ...(d.data() || {}), id: d.id };
+            list.push(obj);
+            map.set(d.id, JSON.stringify(obj));
+        });
+        hydratedSubcollections.add(subName);
+        return list;
+    } catch (e) {
+        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
+            db = null;
+        }
+        return null;
+    }
 }
 
 function initFirebase() {
@@ -109,105 +565,13 @@ function logout() {
     return auth.signOut();
 }
 
-function stopRealtimeUserSync() {
-    if (typeof unsubscribeUserSnapshot === "function") {
-        try {
-            unsubscribeUserSnapshot();
-        } catch (e) {}
+async function getIdToken() {
+    if (!currentUser) return "";
+    try {
+        return await currentUser.getIdToken();
+    } catch (e) {
+        return "";
     }
-    unsubscribeUserSnapshot = null;
-}
-
-function startRealtimeUserSync(user) {
-    stopRealtimeUserSync();
-    const database = getDb();
-    if (!database || !user) return;
-    unsubscribeUserSnapshot = database.collection("users").doc(user.uid).onSnapshot(function(doc) {
-        if (!doc.exists || doc.metadata.hasPendingWrites) return;
-        const data = doc.data() || {};
-
-        let insightsDirty = false;
-
-        if (Array.isArray(data.todos)) {
-            const nextStr = JSON.stringify(data.todos);
-            if (nextStr !== localStorage.getItem("easy_there_todos")) {
-                try {
-                    localStorage.setItem("easy_there_todos", nextStr);
-                } catch (e) {}
-                if (window.EasyThereTodo && window.EasyThereTodo.reload) {
-                    window.EasyThereTodo.reload();
-                }
-                insightsDirty = true;
-            }
-        }
-
-        if (data.events && typeof data.events === "object") {
-            const nextStr = JSON.stringify(data.events);
-            if (nextStr !== localStorage.getItem("easy_there_calendar_events")) {
-                try {
-                    localStorage.setItem("easy_there_calendar_events", nextStr);
-                } catch (e) {}
-                if (window.EasyThereCalendar && window.EasyThereCalendar.reload) {
-                    window.EasyThereCalendar.reload();
-                }
-                insightsDirty = true;
-            }
-        }
-
-        if (Array.isArray(data.projects)) {
-            const nextStr = JSON.stringify(data.projects);
-            if (nextStr !== localStorage.getItem("easy_there_projects")) {
-                try {
-                    localStorage.setItem("easy_there_projects", nextStr);
-                } catch (e) {}
-                if (window.EasyThereProjects && window.EasyThereProjects.reload) {
-                    window.EasyThereProjects.reload();
-                }
-                insightsDirty = true;
-            }
-        }
-
-        if (data.aiSettings && typeof data.aiSettings === "object") {
-            let aiChanged = false;
-            if (data.aiSettings.personality && data.aiSettings.personality !== localStorage.getItem("easy_there_ai_personality")) {
-                try {
-                    localStorage.setItem("easy_there_ai_personality", data.aiSettings.personality);
-                } catch (e) {}
-                aiChanged = true;
-            }
-            if (data.aiSettings.customPersonality !== undefined && data.aiSettings.customPersonality !== localStorage.getItem("easy_there_ai_custom_instructions")) {
-                try {
-                    localStorage.setItem("easy_there_ai_custom_instructions", data.aiSettings.customPersonality);
-                } catch (e) {}
-                aiChanged = true;
-            }
-            if (Array.isArray(data.aiSettings.memories)) {
-                const memStr = JSON.stringify(data.aiSettings.memories);
-                if (memStr !== localStorage.getItem("easy_there_ai_memories")) {
-                    try {
-                        localStorage.setItem("easy_there_ai_memories", memStr);
-                    } catch (e) {}
-                    aiChanged = true;
-                }
-            }
-            if (aiChanged && window.EasyThereAI && window.EasyThereAI.reloadSettings) {
-                window.EasyThereAI.reloadSettings();
-            }
-        }
-
-        if (data.integrations && data.integrations.github) {
-            const ghStr = JSON.stringify(data.integrations.github);
-            if (ghStr !== localStorage.getItem("easy_there_github_data")) {
-                try {
-                    localStorage.setItem("easy_there_github_data", ghStr);
-                } catch (e) {}
-            }
-        }
-
-        if (insightsDirty && window.EasyThereAI && window.EasyThereAI.refreshInsights) {
-            window.EasyThereAI.refreshInsights();
-        }
-    }, function() {});
 }
 
 async function sha256Hex(str) {
@@ -218,11 +582,21 @@ async function sha256Hex(str) {
     }).join("");
 }
 
-async function createMcpToken(label) {
+async function createMcpToken(label, options) {
     const database = getDb();
     if (!database || !currentUser) {
         throw new Error("Sign in with Google first to create an MCP token.");
     }
+    const opts = options && typeof options === "object" ? options : {};
+    const scope = opts.scope === "read" ? "read" : "write";
+    let expiresAtIso = "";
+    const days = Number(opts.expiresInDays);
+    if (Number.isFinite(days) && days > 0) {
+        expiresAtIso = new Date(Date.now() + days * 86400000).toISOString();
+    } else if (typeof opts.expiresAtIso === "string" && opts.expiresAtIso) {
+        expiresAtIso = opts.expiresAtIso;
+    }
+
     const rand = new Uint8Array(32);
     crypto.getRandomValues(rand);
     const hex = Array.from(rand).map(function(b) {
@@ -239,6 +613,9 @@ async function createMcpToken(label) {
         tokenHash: tokenHash,
         label: cleanLabel,
         prefix: prefix,
+        scope: scope,
+        expiresAtIso: expiresAtIso,
+        lastUsedAtIso: "",
         createdAtIso: createdAtIso,
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -248,6 +625,8 @@ async function createMcpToken(label) {
         tokenHash: tokenHash,
         label: cleanLabel,
         prefix: prefix,
+        scope: scope,
+        expiresAtIso: expiresAtIso,
         createdAtIso: createdAtIso
     };
 }
@@ -264,6 +643,9 @@ async function listMcpTokens() {
                 tokenHash: doc.id,
                 label: d.label || "Agent Token",
                 prefix: d.prefix || "et_mcp_...",
+                scope: d.scope === "read" ? "read" : "write",
+                expiresAtIso: d.expiresAtIso || "",
+                lastUsedAtIso: d.lastUsedAtIso || "",
                 createdAtIso: d.createdAtIso || ""
             });
         });
@@ -290,96 +672,60 @@ function onUserChanged(callback) {
 }
 
 async function syncTodosToCloud(todos) {
-    const database = getDb();
-    if (!database || !currentUser) return;
-    try {
-        await database.collection("users").doc(currentUser.uid).set({
-            todos: todos,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }, { merge: true });
-    } catch (e) {
-        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
-            db = null;
-        }
-    }
+    const list = Array.isArray(todos) ? todos.map(normalizeTodoDoc) : [];
+    await diffSyncSubcollection("todos", list);
 }
 
 async function fetchTodosFromCloud() {
-    const database = getDb();
-    if (!database || !currentUser) return null;
-    try {
-        const doc = await database.collection("users").doc(currentUser.uid).get();
-        if (doc.exists && doc.data().todos) {
-            return doc.data().todos;
-        }
-    } catch (e) {
-        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
-            db = null;
-        }
-    }
-    return null;
+    const list = await fetchSubcollection("todos", normalizeTodoDoc);
+    return list ? sortByCreatedOrUpdated(list) : null;
 }
 
-async function syncEventsToCloud(events) {
-    const database = getDb();
-    if (!database || !currentUser) return;
-    try {
-        await database.collection("users").doc(currentUser.uid).set({
-            events: events,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }, { merge: true });
-    } catch (e) {
-        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
-            db = null;
-        }
-    }
+async function syncEventsToCloud(eventsMap) {
+    const list = flattenEventsMap(eventsMap);
+    await diffSyncSubcollection("events", list);
 }
 
 async function fetchEventsFromCloud() {
-    const database = getDb();
-    if (!database || !currentUser) return null;
-    try {
-        const doc = await database.collection("users").doc(currentUser.uid).get();
-        if (doc.exists && doc.data().events) {
-            return doc.data().events;
-        }
-    } catch (e) {
-        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
-            db = null;
-        }
-    }
-    return null;
+    const list = await fetchSubcollection("events", function(d) {
+        return normalizeEventDoc(d.date || "", d);
+    });
+    return list ? groupEventsList(list) : null;
 }
 
 async function syncProjectsToCloud(projects) {
-    const database = getDb();
-    if (!database || !currentUser) return;
-    try {
-        await database.collection("users").doc(currentUser.uid).set({
-            projects: projects,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }, { merge: true });
-    } catch (e) {
-        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
-            db = null;
-        }
-    }
+    const list = Array.isArray(projects) ? projects.map(normalizeProjectDoc) : [];
+    await diffSyncSubcollection("projects", list);
 }
 
 async function fetchProjectsFromCloud() {
-    const database = getDb();
-    if (!database || !currentUser) return null;
-    try {
-        const doc = await database.collection("users").doc(currentUser.uid).get();
-        if (doc.exists && doc.data().projects) {
-            return doc.data().projects;
-        }
-    } catch (e) {
-        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
-            db = null;
-        }
-    }
-    return null;
+    const list = await fetchSubcollection("projects", normalizeProjectDoc);
+    return list ? sortByCreatedOrUpdated(list).reverse() : null;
+}
+
+async function syncMemoriesToCloud(memories) {
+    const list = Array.isArray(memories) ? memories.map(normalizeMemoryDoc).filter(function(m) {
+        return Boolean(m.text);
+    }) : [];
+    await diffSyncSubcollection("memories", list);
+}
+
+async function fetchMemoriesFromCloud() {
+    const list = await fetchSubcollection("memories", normalizeMemoryDoc);
+    return list ? sortByCreatedOrUpdated(list) : null;
+}
+
+async function syncNotesToCloud(notes) {
+    const list = Array.isArray(notes) ? notes.map(normalizeNoteDoc) : [];
+    await diffSyncSubcollection("notes", list);
+}
+
+async function fetchNotesFromCloud() {
+    const list = await fetchSubcollection("notes", normalizeNoteDoc);
+    if (!list) return null;
+    return list.sort(function(a, b) {
+        return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+    });
 }
 
 async function syncChatsToCloud(chats) {
@@ -417,8 +763,13 @@ async function syncAiSettingsToCloud(settings) {
     const database = getDb();
     if (!database || !currentUser) return;
     try {
+        const cleanSettings = { ...(settings || {}) };
+        if (Array.isArray(cleanSettings.memories)) {
+            await syncMemoriesToCloud(cleanSettings.memories);
+            delete cleanSettings.memories;
+        }
         await database.collection("users").doc(currentUser.uid).set({
-            aiSettings: settings,
+            aiSettings: cleanSettings,
             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
     } catch (e) {
@@ -432,10 +783,15 @@ async function fetchAiSettingsFromCloud() {
     const database = getDb();
     if (!database || !currentUser) return null;
     try {
-        const doc = await database.collection("users").doc(currentUser.uid).get();
-        if (doc.exists && doc.data().aiSettings) {
-            return doc.data().aiSettings;
+        const [doc, memories] = await Promise.all([
+            database.collection("users").doc(currentUser.uid).get(),
+            fetchMemoriesFromCloud()
+        ]);
+        const settings = doc.exists && doc.data().aiSettings ? { ...doc.data().aiSettings } : {};
+        if (Array.isArray(memories)) {
+            settings.memories = memories;
         }
+        return settings;
     } catch (e) {
         if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
             db = null;
@@ -494,12 +850,14 @@ function parseGoogleEvents(items) {
         if (item.start?.dateTime && item.end?.dateTime) {
             const startDate = new Date(item.start.dateTime);
             const endDate = new Date(item.end.dateTime);
-            timeStr = `${startDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${endDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+            timeStr = `${startDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} - ${endDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
             startMinutes = startDate.getHours() * 60 + startDate.getMinutes();
             endMinutes = endDate.getHours() * 60 + endDate.getMinutes();
         }
 
         events[dateKey].push({
+            id: item.id ? `gcal_${item.id}` : makeClientId("gcal"),
+            googleEventId: item.id || "",
             title: item.summary || "Busy",
             time: timeStr,
             startMinutes: startMinutes,
@@ -535,10 +893,84 @@ async function fetchGoogleCalendarEvents(accessToken) {
     return parseGoogleEvents(data.items);
 }
 
+function minutesToIso(dateStr, mins) {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const h = Math.floor(mins / 60);
+    const min = mins % 60;
+    const dt = new Date(y, m - 1, d, h, min, 0, 0);
+    return dt.toISOString();
+}
+
+async function pushGoogleCalendarEvent(dateStr, eventObj) {
+    if (localStorage.getItem(GCAL_CONNECTED_KEY) !== "true") return null;
+    const token = localStorage.getItem(GCAL_TOKEN_KEY);
+    if (!token || !dateStr || !eventObj) return null;
+
+    const tz = eventObj.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const body = {
+        summary: eventObj.title || "Event",
+        description: eventObj.notes || ""
+    };
+
+    if (typeof eventObj.startMinutes === "number" && typeof eventObj.endMinutes === "number") {
+        body.start = { dateTime: minutesToIso(dateStr, eventObj.startMinutes), timeZone: tz };
+        body.end = { dateTime: minutesToIso(dateStr, eventObj.endMinutes), timeZone: tz };
+    } else {
+        const [y, m, d] = dateStr.split("-").map(Number);
+        const nextDt = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+        body.start = { date: dateStr };
+        body.end = { date: nextDt };
+    }
+
+    if (eventObj.recurrence === "daily") {
+        body.recurrence = ["RRULE:FREQ=DAILY"];
+    } else if (eventObj.recurrence === "weekly") {
+        body.recurrence = ["RRULE:FREQ=WEEKLY"];
+    } else if (eventObj.recurrence === "monthly") {
+        body.recurrence = ["RRULE:FREQ=MONTHLY"];
+    }
+
+    try {
+        const endpoint = eventObj.googleEventId
+            ? `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventObj.googleEventId)}`
+            : "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+        const resp = await fetch(endpoint, {
+            method: eventObj.googleEventId ? "PATCH" : "POST",
+            headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(body)
+        });
+        if (!resp.ok) return null;
+        const created = await resp.json();
+        return created.id || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+async function deleteGoogleCalendarEvent(googleEventId) {
+    if (localStorage.getItem(GCAL_CONNECTED_KEY) !== "true") return false;
+    const token = localStorage.getItem(GCAL_TOKEN_KEY);
+    if (!token || !googleEventId) return false;
+    try {
+        const resp = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(googleEventId)}`, {
+            method: "DELETE",
+            headers: {
+                Authorization: `Bearer ${token}`
+            }
+        });
+        return resp.ok || resp.status === 404;
+    } catch (e) {
+        return false;
+    }
+}
+
 async function connectGoogleCalendar() {
     if (!auth) throw new Error("Auth not initialized");
     const provider = new firebase.auth.GoogleAuthProvider();
-    provider.addScope("https://www.googleapis.com/auth/calendar.readonly");
+    provider.addScope("https://www.googleapis.com/auth/calendar.events");
 
     const result = await auth.signInWithPopup(provider);
     const credential = result.credential || firebase.auth.GoogleAuthProvider.credentialFromResult(result);
@@ -580,6 +1012,7 @@ window.EasyThereFirebase = {
     init: initFirebase,
     loginWithGoogle: loginWithGoogle,
     logout: logout,
+    getIdToken: getIdToken,
     onUserChanged: onUserChanged,
     syncTodosToCloud: syncTodosToCloud,
     fetchTodosFromCloud: fetchTodosFromCloud,
@@ -587,6 +1020,10 @@ window.EasyThereFirebase = {
     fetchEventsFromCloud: fetchEventsFromCloud,
     syncProjectsToCloud: syncProjectsToCloud,
     fetchProjectsFromCloud: fetchProjectsFromCloud,
+    syncMemoriesToCloud: syncMemoriesToCloud,
+    fetchMemoriesFromCloud: fetchMemoriesFromCloud,
+    syncNotesToCloud: syncNotesToCloud,
+    fetchNotesFromCloud: fetchNotesFromCloud,
     syncChatsToCloud: syncChatsToCloud,
     fetchChatsFromCloud: fetchChatsFromCloud,
     syncAiSettingsToCloud: syncAiSettingsToCloud,
@@ -599,6 +1036,8 @@ window.EasyThereFirebase = {
     connectGoogleCalendar: connectGoogleCalendar,
     refreshGoogleCalendar: refreshGoogleCalendar,
     disconnectGoogleCalendar: disconnectGoogleCalendar,
+    pushGoogleCalendarEvent: pushGoogleCalendarEvent,
+    deleteGoogleCalendarEvent: deleteGoogleCalendarEvent,
     isGoogleCalendarConnected: function() {
         return localStorage.getItem(GCAL_CONNECTED_KEY) === "true";
     },

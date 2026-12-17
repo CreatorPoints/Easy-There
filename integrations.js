@@ -8,6 +8,76 @@ const fbLogoutBtn = document.getElementById("firebase-logout-btn");
 const fbStatusBadge = document.getElementById("firebase-status-badge");
 const fbFeedback = document.getElementById("firebase-feedback");
 
+const ghForm = document.getElementById("github-form");
+const ghInput = document.getElementById("github-username-input");
+const ghPatInput = document.getElementById("github-pat-input");
+const ghConnectBtn = document.getElementById("github-connect-btn");
+const ghDisconnectBtn = document.getElementById("github-disconnect-btn");
+const ghStatusBadge = document.getElementById("github-status-badge");
+const ghFeedback = document.getElementById("github-feedback");
+const ghPreview = document.getElementById("github-repos-preview");
+const ghIssuesPreview = document.getElementById("github-issues-preview");
+
+const mcpStatusBadge = document.getElementById("mcp-status-badge");
+const mcpEndpointUrlEl = document.getElementById("mcp-endpoint-url");
+const mcpCopyUrlBtn = document.getElementById("mcp-copy-url-btn");
+const mcpTokenForm = document.getElementById("mcp-token-form");
+const mcpTokenLabelInput = document.getElementById("mcp-token-label-input");
+const mcpTokenScopeInput = document.getElementById("mcp-token-scope");
+const mcpTokenExpiryInput = document.getElementById("mcp-token-expiry");
+const mcpGenerateBtn = document.getElementById("mcp-generate-btn");
+const mcpFeedback = document.getElementById("mcp-feedback");
+const mcpSecretBox = document.getElementById("mcp-secret-box");
+const mcpGeneratedTokenEl = document.getElementById("mcp-generated-token");
+const mcpCopyTokenBtn = document.getElementById("mcp-copy-token-btn");
+const mcpConfigSnippetEl = document.getElementById("mcp-config-snippet");
+const mcpCopyConfigBtn = document.getElementById("mcp-copy-config-btn");
+const mcpIcsUrlEl = document.getElementById("mcp-ics-url");
+const mcpCopyIcsBtn = document.getElementById("mcp-copy-ics-btn");
+const mcpTokensListEl = document.getElementById("mcp-tokens-list");
+
+const exportJsonBtn = document.getElementById("export-json-btn");
+const exportMdBtn = document.getElementById("export-md-btn");
+const importJsonInput = document.getElementById("import-json-input");
+const backupFeedback = document.getElementById("backup-feedback");
+
+const GITHUB_PAT_KEY = "easy_there_github_pat";
+
+function sanitizeSafeHttpUrl(urlStr) {
+    try {
+        const u = new URL(String(urlStr || ""));
+        if (u.protocol === "https:" || u.protocol === "http:") {
+            return u.toString();
+        }
+    } catch (e) {}
+    return "";
+}
+
+function renderSafeFeedbackMessage(el, msg, color) {
+    if (!el) return;
+    el.textContent = "";
+    el.style.color = color || "#888888";
+    const text = String(msg || "");
+    const parts = text.split(/(https?:\/\/[^\s]+)/g);
+    parts.forEach(function(part) {
+        if (/^https?:\/\//.test(part)) {
+            const safe = sanitizeSafeHttpUrl(part);
+            if (safe) {
+                const a = document.createElement("a");
+                a.href = safe;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                a.style.color = "#60a5fa";
+                a.style.textDecoration = "underline";
+                a.textContent = "Enable Google Calendar API";
+                el.appendChild(a);
+                return;
+            }
+        }
+        el.appendChild(document.createTextNode(part));
+    });
+}
+
 function updateUI() {
     const isConnected = window.EasyThereFirebase ? window.EasyThereFirebase.isGoogleCalendarConnected() : (localStorage.getItem("easy_there_gcal_connected") === "true");
 
@@ -16,7 +86,7 @@ function updateUI() {
         statusBadge.className = "status-badge connected";
         connectBtn.textContent = "Sync Now";
         disconnectBtn.classList.remove("hidden");
-        feedbackMsg.textContent = "Google Calendar is connected and synchronized with your primary calendar.";
+        feedbackMsg.textContent = "Google Calendar is connected with two-way sync enabled.";
         feedbackMsg.style.color = "#4ade80";
     } else {
         statusBadge.textContent = "Disconnected";
@@ -60,11 +130,7 @@ if (connectBtn) {
             await window.EasyThereFirebase.refreshGoogleCalendar();
             updateUI();
         } catch (err) {
-            feedbackMsg.innerHTML = err.message.replace(
-                /(https?:\/\/[^\s]+)/g,
-                '<a href="$1" target="_blank" rel="noopener" style="color: #60a5fa; text-decoration: underline;">Enable Google Calendar API</a>'
-            );
-            feedbackMsg.style.color = "#f87171";
+            renderSafeFeedbackMessage(feedbackMsg, err.message, "#f87171");
         }
     });
 }
@@ -99,42 +165,165 @@ if (fbLogoutBtn) {
     });
 }
 
-const ghForm = document.getElementById("github-form");
-const ghInput = document.getElementById("github-username-input");
-const ghConnectBtn = document.getElementById("github-connect-btn");
-const ghDisconnectBtn = document.getElementById("github-disconnect-btn");
-const ghStatusBadge = document.getElementById("github-status-badge");
-const ghFeedback = document.getElementById("github-feedback");
-const ghPreview = document.getElementById("github-repos-preview");
-
-const mcpStatusBadge = document.getElementById("mcp-status-badge");
-const mcpEndpointUrlEl = document.getElementById("mcp-endpoint-url");
-const mcpCopyUrlBtn = document.getElementById("mcp-copy-url-btn");
-const mcpTokenForm = document.getElementById("mcp-token-form");
-const mcpTokenLabelInput = document.getElementById("mcp-token-label-input");
-const mcpGenerateBtn = document.getElementById("mcp-generate-btn");
-const mcpFeedback = document.getElementById("mcp-feedback");
-const mcpSecretBox = document.getElementById("mcp-secret-box");
-const mcpGeneratedTokenEl = document.getElementById("mcp-generated-token");
-const mcpCopyTokenBtn = document.getElementById("mcp-copy-token-btn");
-const mcpConfigSnippetEl = document.getElementById("mcp-config-snippet");
-const mcpCopyConfigBtn = document.getElementById("mcp-copy-config-btn");
-const mcpTokensListEl = document.getElementById("mcp-tokens-list");
-
-function getStoredGitHubData() {
+function getLocalProjects() {
     try {
-        const raw = localStorage.getItem("easy_there_github_data");
-        return raw ? JSON.parse(raw) : null;
+        const raw = localStorage.getItem("easy_there_projects");
+        const list = raw ? JSON.parse(raw) : [];
+        return Array.isArray(list) ? list : [];
     } catch (e) {
-        return null;
+        return [];
     }
+}
+
+function sendIssueToProjectTask(issue, projectId) {
+    const projects = getLocalProjects();
+    const target = projects.find(function(p) { return p.id === projectId; });
+    if (!target) return false;
+    if (!Array.isArray(target.tasks)) target.tasks = [];
+    const title = `[GH #${issue.number}] ${issue.title}`.slice(0, 280);
+    const exists = target.tasks.some(function(t) { return t.text === title; });
+    if (!exists) {
+        target.tasks.push({
+            id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            text: title,
+            status: "todo",
+            completed: false,
+            priority: "medium",
+            dueDate: "",
+            notes: issue.repo ? `Repo: ${issue.repo}` : "",
+            url: sanitizeSafeHttpUrl(issue.url || "")
+        });
+        target.updatedAt = new Date().toISOString();
+        localStorage.setItem("easy_there_projects", JSON.stringify(projects));
+        if (window.EasyThereFirebase && window.EasyThereFirebase.syncProjectsToCloud) {
+            window.EasyThereFirebase.syncProjectsToCloud(projects);
+        }
+    }
+    return true;
+}
+
+function renderGithubRepos(repos) {
+    if (!ghPreview) return;
+    ghPreview.textContent = "";
+    if (!Array.isArray(repos) || repos.length === 0) {
+        ghPreview.classList.add("hidden");
+        return;
+    }
+    ghPreview.classList.remove("hidden");
+    repos.slice(0, 8).forEach(function(r) {
+        const chip = document.createElement("div");
+        chip.className = "github-repo-chip";
+
+        const top = document.createElement("div");
+        top.className = "github-repo-top";
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "github-repo-name";
+        nameEl.textContent = `${r.name || ""}${r.private ? " (Private)" : ""}`;
+
+        const metaEl = document.createElement("span");
+        metaEl.className = "github-repo-meta";
+        metaEl.textContent = `${r.language || "Code"}${r.stars ? ` ★${r.stars}` : ""}`;
+
+        top.appendChild(nameEl);
+        top.appendChild(metaEl);
+
+        const descEl = document.createElement("span");
+        descEl.className = "github-repo-desc";
+        descEl.textContent = r.description ? String(r.description).slice(0, 60) : "No description";
+
+        chip.appendChild(top);
+        chip.appendChild(descEl);
+        ghPreview.appendChild(chip);
+    });
+}
+
+function renderGithubIssues(issues) {
+    if (!ghIssuesPreview) return;
+    ghIssuesPreview.textContent = "";
+    if (!Array.isArray(issues) || issues.length === 0) {
+        ghIssuesPreview.classList.add("hidden");
+        return;
+    }
+    ghIssuesPreview.classList.remove("hidden");
+
+    const heading = document.createElement("div");
+    heading.className = "integration-label";
+    heading.textContent = "Open Issues & PRs";
+    ghIssuesPreview.appendChild(heading);
+
+    const projects = getLocalProjects();
+
+    issues.slice(0, 8).forEach(function(issue) {
+        const row = document.createElement("div");
+        row.className = "github-issue-row";
+
+        const info = document.createElement("div");
+        info.className = "github-issue-info";
+
+        const titleLink = document.createElement("a");
+        titleLink.href = sanitizeSafeHttpUrl(issue.url || "") || "#";
+        titleLink.target = "_blank";
+        titleLink.rel = "noopener noreferrer";
+        titleLink.className = "github-issue-title";
+        titleLink.textContent = `#${issue.number} ${issue.title}`;
+
+        const meta = document.createElement("span");
+        meta.className = "github-issue-meta";
+        meta.textContent = issue.repo || "";
+
+        info.appendChild(titleLink);
+        info.appendChild(meta);
+        row.appendChild(info);
+
+        if (projects.length > 0) {
+            const actionWrap = document.createElement("div");
+            actionWrap.className = "github-issue-actions";
+
+            const sel = document.createElement("select");
+            sel.className = "pw-mini-select";
+            sel.setAttribute("aria-label", "Target project for issue");
+            projects.filter(function(p) { return (p.status || "active") !== "archived"; }).forEach(function(p) {
+                const opt = document.createElement("option");
+                opt.value = p.id;
+                opt.textContent = p.title;
+                sel.appendChild(opt);
+            });
+
+            const addBtn = document.createElement("button");
+            addBtn.type = "button";
+            addBtn.className = "secondary-btn small-btn";
+            addBtn.textContent = "+ Task";
+            addBtn.addEventListener("click", function() {
+                if (sel.value && sendIssueToProjectTask(issue, sel.value)) {
+                    addBtn.textContent = "Added";
+                    addBtn.disabled = true;
+                }
+            });
+
+            actionWrap.appendChild(sel);
+            actionWrap.appendChild(addBtn);
+            row.appendChild(actionWrap);
+        }
+
+        ghIssuesPreview.appendChild(row);
+    });
 }
 
 function updateGitHubUI() {
     if (!ghStatusBadge) return;
-    const data = getStoredGitHubData();
+    let data = null;
+    try {
+        const raw = localStorage.getItem("easy_there_github_data");
+        if (raw) data = JSON.parse(raw);
+    } catch (e) {}
+
+    if (ghPatInput) {
+        ghPatInput.value = localStorage.getItem(GITHUB_PAT_KEY) || "";
+    }
+
     if (data && data.username) {
-        ghStatusBadge.textContent = `@${data.username}`;
+        ghStatusBadge.textContent = `Connected (@${data.username})`;
         ghStatusBadge.className = "status-badge connected";
         if (ghInput) ghInput.value = data.username;
         if (ghConnectBtn) ghConnectBtn.textContent = "Refresh Repos";
@@ -143,18 +332,8 @@ function updateGitHubUI() {
             ghFeedback.textContent = `Connected to GitHub as @${data.username}. Loaded ${data.repos ? data.repos.length : 0} repositories.`;
             ghFeedback.style.color = "#4ade80";
         }
-        if (ghPreview && Array.isArray(data.repos) && data.repos.length > 0) {
-            ghPreview.classList.remove("hidden");
-            ghPreview.innerHTML = data.repos.slice(0, 8).map(r => `
-                <div class="github-repo-chip">
-                    <div class="github-repo-top">
-                        <span class="github-repo-name">${r.name}</span>
-                        <span class="github-repo-meta">${r.language || 'Code'}${r.stars ? ` ★${r.stars}` : ''}</span>
-                    </div>
-                    <span class="github-repo-desc">${r.description ? r.description.slice(0, 60) : 'No description'}</span>
-                </div>
-            `).join("");
-        }
+        renderGithubRepos(data.repos || []);
+        renderGithubIssues(data.issues || []);
     } else {
         ghStatusBadge.textContent = "Disconnected";
         ghStatusBadge.className = "status-badge disconnected";
@@ -164,35 +343,78 @@ function updateGitHubUI() {
         if (ghFeedback) ghFeedback.textContent = "";
         if (ghPreview) {
             ghPreview.classList.add("hidden");
-            ghPreview.innerHTML = "";
+            ghPreview.textContent = "";
+        }
+        if (ghIssuesPreview) {
+            ghIssuesPreview.classList.add("hidden");
+            ghIssuesPreview.textContent = "";
         }
     }
 }
 
-async function connectGitHub(username) {
+async function connectGitHub(username, patToken) {
     const cleanUser = username.trim().replace(/^@/, "");
     if (!cleanUser) return;
+    const cleanPat = String(patToken || "").trim();
+    if (cleanPat) {
+        localStorage.setItem(GITHUB_PAT_KEY, cleanPat);
+    } else {
+        localStorage.removeItem(GITHUB_PAT_KEY);
+    }
+
     if (ghFeedback) {
-        ghFeedback.textContent = `Fetching public repositories for @${cleanUser}...`;
+        ghFeedback.textContent = `Fetching repositories and issues for @${cleanUser}...`;
         ghFeedback.style.color = "#888888";
     }
+
+    const headers = cleanPat ? { Authorization: `Bearer ${cleanPat}`, Accept: "application/vnd.github+json" } : { Accept: "application/vnd.github+json" };
+
     try {
-        const res = await fetch(`https://api.github.com/users/${encodeURIComponent(cleanUser)}/repos?sort=updated&per_page=8`);
+        const repoUrl = cleanPat
+            ? "https://api.github.com/user/repos?sort=updated&per_page=12&affiliation=owner,collaborator"
+            : `https://api.github.com/users/${encodeURIComponent(cleanUser)}/repos?sort=updated&per_page=10`;
+        const res = await fetch(repoUrl, { headers: headers });
         if (!res.ok) {
-            throw new Error(`GitHub user "${cleanUser}" not found`);
+            throw new Error(cleanPat ? "GitHub PAT or username request failed." : `GitHub user "${cleanUser}" not found`);
         }
         const repos = await res.json();
-        const simplifiedRepos = Array.isArray(repos) ? repos.map(r => ({
-            name: r.name,
-            description: r.description || "",
-            language: r.language || "",
-            stars: r.stargazers_count || 0,
-            updatedAt: r.updated_at || ""
-        })) : [];
+        const simplifiedRepos = Array.isArray(repos) ? repos.map(function(r) {
+            return {
+                name: r.name,
+                fullName: r.full_name || "",
+                private: Boolean(r.private),
+                description: r.description || "",
+                language: r.language || "",
+                stars: r.stargazers_count || 0,
+                updatedAt: r.updated_at || ""
+            };
+        }) : [];
+
+        let simplifiedIssues = [];
+        try {
+            const issuesUrl = cleanPat
+                ? "https://api.github.com/issues?filter=all&state=open&per_page=10"
+                : `https://api.github.com/search/issues?q=author:${encodeURIComponent(cleanUser)}+is:open&per_page=8`;
+            const issuesRes = await fetch(issuesUrl, { headers: headers });
+            if (issuesRes.ok) {
+                const issuesRaw = await issuesRes.json();
+                const list = Array.isArray(issuesRaw) ? issuesRaw : (Array.isArray(issuesRaw.items) ? issuesRaw.items : []);
+                simplifiedIssues = list.map(function(it) {
+                    const repoName = it.repository ? it.repository.full_name : String(it.repository_url || "").split("/repos/")[1] || "";
+                    return {
+                        number: it.number,
+                        title: it.title || "",
+                        repo: repoName,
+                        url: sanitizeSafeHttpUrl(it.html_url || "")
+                    };
+                });
+            }
+        } catch (e) {}
 
         const ghData = {
             username: cleanUser,
             repos: simplifiedRepos,
+            issues: simplifiedIssues,
             connectedAt: new Date().toISOString()
         };
 
@@ -213,6 +435,7 @@ async function connectGitHub(username) {
 
 function disconnectGitHub() {
     localStorage.removeItem("easy_there_github_data");
+    localStorage.removeItem(GITHUB_PAT_KEY);
     if (window.EasyThereFirebase && window.EasyThereFirebase.syncIntegrationsToCloud) {
         window.EasyThereFirebase.syncIntegrationsToCloud({
             github: null
@@ -265,7 +488,7 @@ async function refreshMcpUI(user) {
         if (mcpTokenLabelInput) mcpTokenLabelInput.disabled = true;
         if (mcpTokensListEl) {
             mcpTokensListEl.classList.add("hidden");
-            mcpTokensListEl.innerHTML = "";
+            mcpTokensListEl.textContent = "";
         }
         if (mcpSecretBox) mcpSecretBox.classList.add("hidden");
         if (mcpFeedback) {
@@ -294,7 +517,7 @@ async function refreshMcpUI(user) {
     }
 
     if (mcpTokensListEl) {
-        mcpTokensListEl.innerHTML = "";
+        mcpTokensListEl.textContent = "";
         if (tokens.length === 0) {
             mcpTokensListEl.classList.add("hidden");
         } else {
@@ -308,12 +531,14 @@ async function refreshMcpUI(user) {
 
                 const labelEl = document.createElement("span");
                 labelEl.className = "mcp-token-label";
-                labelEl.textContent = item.label;
+                labelEl.textContent = `${item.label} (${item.scope === "read" ? "Read-Only" : "Read & Write"})`;
 
                 const metaEl = document.createElement("span");
                 metaEl.className = "mcp-token-meta";
-                const datePart = item.createdAtIso ? ` • ${item.createdAtIso.slice(0, 10)}` : "";
-                metaEl.textContent = `${item.prefix}${datePart}`;
+                const createdPart = item.createdAtIso ? `Created ${item.createdAtIso.slice(0, 10)}` : "";
+                const lastPart = item.lastUsedAtIso ? ` • Last used ${item.lastUsedAtIso.slice(0, 10)}` : "";
+                const expPart = item.expiresAtIso ? ` • Expires ${item.expiresAtIso.slice(0, 10)}` : "";
+                metaEl.textContent = `${item.prefix}${createdPart ? ` • ${createdPart}` : ""}${lastPart}${expPart}`;
 
                 info.appendChild(labelEl);
                 info.appendChild(metaEl);
@@ -367,23 +592,37 @@ if (mcpCopyConfigBtn && mcpConfigSnippetEl) {
     });
 }
 
+if (mcpCopyIcsBtn && mcpIcsUrlEl) {
+    mcpCopyIcsBtn.addEventListener("click", function() {
+        copyTextWithFeedback(mcpIcsUrlEl.textContent, mcpCopyIcsBtn, "Copy .ics URL");
+    });
+}
+
 if (mcpTokenForm) {
     mcpTokenForm.addEventListener("submit", async function(e) {
         e.preventDefault();
         if (!window.EasyThereFirebase || !window.EasyThereFirebase.createMcpToken) return;
         const label = mcpTokenLabelInput ? mcpTokenLabelInput.value.trim() : "Agent Token";
+        const scope = mcpTokenScopeInput ? mcpTokenScopeInput.value : "write";
+        const expVal = mcpTokenExpiryInput ? mcpTokenExpiryInput.value : "none";
+        const expiresInDays = expVal !== "none" ? Number(expVal) : null;
+
         if (mcpGenerateBtn) mcpGenerateBtn.disabled = true;
         if (mcpFeedback) {
             mcpFeedback.textContent = "Generating secure MCP token...";
             mcpFeedback.style.color = "#888888";
         }
         try {
-            const created = await window.EasyThereFirebase.createMcpToken(label);
+            const created = await window.EasyThereFirebase.createMcpToken(label, {
+                scope: scope,
+                expiresInDays: expiresInDays
+            });
             if (mcpGeneratedTokenEl) mcpGeneratedTokenEl.textContent = created.token;
             if (mcpConfigSnippetEl) mcpConfigSnippetEl.textContent = buildMcpClientConfig(created.token);
+            if (mcpIcsUrlEl) mcpIcsUrlEl.textContent = `${window.location.origin}/api/ics?token=${encodeURIComponent(created.token)}`;
             if (mcpSecretBox) mcpSecretBox.classList.remove("hidden");
             if (mcpFeedback) {
-                mcpFeedback.textContent = `Token "${created.label}" created. Copy it now — it won't be shown again.`;
+                mcpFeedback.textContent = `Token "${created.label}" created (${created.scope}). Copy it now — it won't be shown again.`;
                 mcpFeedback.style.color = "#4ade80";
             }
             await refreshMcpUI();
@@ -402,13 +641,61 @@ if (ghForm) {
     ghForm.addEventListener("submit", function(e) {
         e.preventDefault();
         if (ghInput) {
-            connectGitHub(ghInput.value);
+            connectGitHub(ghInput.value, ghPatInput ? ghPatInput.value : "");
         }
     });
 }
 
 if (ghDisconnectBtn) {
     ghDisconnectBtn.addEventListener("click", disconnectGitHub);
+}
+
+if (exportJsonBtn) {
+    exportJsonBtn.addEventListener("click", function() {
+        if (window.EasyThereBackup) {
+            window.EasyThereBackup.exportJsonBackup();
+            if (backupFeedback) {
+                backupFeedback.textContent = "Exported full JSON backup.";
+                backupFeedback.style.color = "#4ade80";
+            }
+        }
+    });
+}
+
+if (exportMdBtn) {
+    exportMdBtn.addEventListener("click", function() {
+        if (window.EasyThereBackup) {
+            window.EasyThereBackup.exportMarkdownBundle();
+            if (backupFeedback) {
+                backupFeedback.textContent = "Exported Markdown bundle.";
+                backupFeedback.style.color = "#4ade80";
+            }
+        }
+    });
+}
+
+if (importJsonInput) {
+    importJsonInput.addEventListener("change", function(e) {
+        const file = e.target.files && e.target.files[0];
+        if (!file || !window.EasyThereBackup) return;
+        const reader = new FileReader();
+        reader.onload = async function() {
+            try {
+                const counts = await window.EasyThereBackup.importJsonBackup(String(reader.result || ""));
+                if (backupFeedback) {
+                    backupFeedback.textContent = `Imported ${counts.todos} to-dos, ${counts.projects} projects, and ${counts.notes} notes.`;
+                    backupFeedback.style.color = "#4ade80";
+                }
+            } catch (err) {
+                if (backupFeedback) {
+                    backupFeedback.textContent = err.message || "Failed to import JSON backup.";
+                    backupFeedback.style.color = "#f87171";
+                }
+            }
+            importJsonInput.value = "";
+        };
+        reader.readAsText(file);
+    });
 }
 
 if (window.EasyThereFirebase) {

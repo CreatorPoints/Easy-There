@@ -11,8 +11,10 @@
     const titleInput = document.getElementById("project-title-input");
     const descInput = document.getElementById("project-desc-input");
     const dateInput = document.getElementById("project-date-input");
+    const toggleArchivedBtn = document.getElementById("toggle-archived-btn");
 
     let projects = loadProjects();
+    let showArchived = false;
 
     function escapeHtml(str) {
         if (!str) return "";
@@ -41,9 +43,15 @@
 
     function createUniqueSlug(title, existingProjects) {
         const base = slugifyProjectName(title);
-        const taken = new Set((existingProjects || []).map(function(p) {
-            return getProjectSlug(p);
-        }));
+        const taken = new Set();
+        (existingProjects || []).forEach(function(p) {
+            taken.add(getProjectSlug(p));
+            if (Array.isArray(p.slugHistory)) {
+                p.slugHistory.forEach(function(s) {
+                    taken.add(String(s).toLowerCase());
+                });
+            }
+        });
         if (!taken.has(base)) return base;
         let index = 2;
         while (taken.has(`${base}-${index}`)) {
@@ -405,13 +413,21 @@
         }
 
         if (!projectsListEl) return;
+        const visibleProjects = showArchived
+            ? projects
+            : projects.filter(function(p) { return (p.status || "active") !== "archived"; });
+        const archivedCount = projects.filter(function(p) { return (p.status || "active") === "archived"; }).length;
+
         if (projectsCountEl) {
-            projectsCountEl.textContent = projects.length;
+            projectsCountEl.textContent = visibleProjects.length;
+        }
+        if (toggleArchivedBtn) {
+            toggleArchivedBtn.textContent = showArchived ? "Hide Archived" : `Show Archived (${archivedCount})`;
         }
 
         projectsListEl.innerHTML = "";
 
-        if (projects.length === 0) {
+        if (visibleProjects.length === 0) {
             projectsListEl.innerHTML = `
                 <div class="projects-empty">
                     <div class="projects-empty-icon">
@@ -419,15 +435,22 @@
                             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
                         </svg>
                     </div>
-                    <div class="projects-empty-title">No projects yet</div>
+                    <div class="projects-empty-title">No ${showArchived ? "" : "active "}projects yet</div>
                     <div class="projects-empty-subtitle">Create a project to group milestones, track task completion, and organize initiatives.</div>
                 </div>
             `;
             return;
         }
 
-        projects.forEach(function(project) {
+        visibleProjects.forEach(function(project) {
             projectsListEl.appendChild(createProjectCardElement(project));
+        });
+    }
+
+    if (toggleArchivedBtn) {
+        toggleArchivedBtn.addEventListener("click", function() {
+            showArchived = !showArchived;
+            renderOverview();
         });
     }
 
@@ -497,6 +520,7 @@
             const newProject = {
                 id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
                 slug: slug,
+                slugHistory: [],
                 title: title,
                 description: desc,
                 dueDate: dueDate,
@@ -504,6 +528,7 @@
                 status: "active",
                 priority: "medium",
                 tags: [],
+                links: { repoUrl: "", liveUrl: "", docsUrl: "" },
                 notes: "",
                 createdAt: new Date().toISOString(),
                 tasks: []

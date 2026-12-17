@@ -5,6 +5,7 @@
     const PERSONALITY_STORAGE_KEY = "easy_there_ai_personality";
     const CUSTOM_PERSONALITY_KEY = "easy_there_ai_custom_instructions";
     const MEMORIES_STORAGE_KEY = "easy_there_ai_memories";
+    const MODEL_STORAGE_KEY = "easy_there_ai_model";
 
     const chatsListEl = document.getElementById("ai-chats-list");
     const chatsCountEl = document.getElementById("ai-chats-count");
@@ -47,7 +48,9 @@
     const sendIcon = submitBtn ? submitBtn.querySelector(".ai-chat-send-icon") : null;
     const spinner = document.getElementById("ai-chat-spinner");
     const searchToggleBtn = document.getElementById("ai-search-toggle-btn");
+    const modelSelectEl = document.getElementById("ai-model-select");
     let isWebSearchEnabled = localStorage.getItem("easy_there_ai_web_search") === "true";
+    let selectedModel = localStorage.getItem(MODEL_STORAGE_KEY) || "openai/gpt-4o-mini";
     let currentUtterance = null;
     let currentSpeakingBtn = null;
 
@@ -149,6 +152,29 @@
         }
     }
 
+    function getNotes() {
+        try {
+            const raw = localStorage.getItem("easy_there_notes");
+            return raw ? JSON.parse(raw) : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function getMemoryText(m) {
+        return typeof m === "string" ? m : String(m?.text || "");
+    }
+
+    function normalizeMemoryList(list) {
+        if (!Array.isArray(list)) return [];
+        return list.map(function(m) {
+            if (typeof m === "string") {
+                return { id: `mem_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`, text: m };
+            }
+            return m && m.text ? { id: m.id || `mem_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`, text: String(m.text) } : null;
+        }).filter(Boolean);
+    }
+
     function loadPersonality() {
         return localStorage.getItem(PERSONALITY_STORAGE_KEY) || "helpful";
     }
@@ -161,7 +187,7 @@
         try {
             const raw = localStorage.getItem(MEMORIES_STORAGE_KEY);
             const parsed = raw ? JSON.parse(raw) : [];
-            return Array.isArray(parsed) ? parsed : [];
+            return normalizeMemoryList(parsed);
         } catch (e) {
             return [];
         }
@@ -171,6 +197,9 @@
         try {
             localStorage.setItem(MEMORIES_STORAGE_KEY, JSON.stringify(memories));
         } catch (e) {}
+        if (window.EasyThereFirebase && window.EasyThereFirebase.syncMemoriesToCloud) {
+            window.EasyThereFirebase.syncMemoriesToCloud(memories);
+        }
         saveSettingsToCloud();
     }
 
@@ -178,6 +207,7 @@
         try {
             localStorage.setItem(PERSONALITY_STORAGE_KEY, personality);
             localStorage.setItem(CUSTOM_PERSONALITY_KEY, customPersonality);
+            localStorage.setItem(MODEL_STORAGE_KEY, selectedModel);
         } catch (e) {}
         saveSettingsToCloud();
     }
@@ -187,6 +217,7 @@
             window.EasyThereFirebase.syncAiSettingsToCloud({
                 personality: personality,
                 customPersonality: customPersonality,
+                defaultModel: selectedModel,
                 memories: memories
             });
         }
@@ -1142,7 +1173,7 @@
 
             const textSpan = document.createElement("span");
             textSpan.className = "ai-memory-item-text";
-            textSpan.textContent = mem;
+            textSpan.textContent = getMemoryText(mem);
 
             const delBtn = document.createElement("button");
             delBtn.type = "button";
@@ -1222,9 +1253,20 @@
         const currentTargetChatId = active.id;
 
         try {
+            const idToken = window.EasyThereFirebase && window.EasyThereFirebase.getIdToken
+                ? await window.EasyThereFirebase.getIdToken()
+                : null;
+            if (!idToken) {
+                assistantMsg.content = "Please sign in with Google (top right) to use Easy There AI.";
+                active.updatedAt = new Date().toISOString();
+                saveChats();
+                renderActiveChat();
+                return;
+            }
+
             const historySlice = active.messages
                 .filter(function(m) { return (m.role === "user" || m.role === "assistant") && m !== assistantMsg && m.content; })
-                .slice(-8)
+                .slice(-16)
                 .map(function(m) {
                     return { role: m.role, content: m.content };
                 });
@@ -1241,10 +1283,12 @@
                 gcalEvents: getGcalEvents(),
                 todos: getTodos(),
                 projects: getProjects(),
+                notes: getNotes(),
                 history: historySlice,
                 personality: personality,
                 customPersonality: customPersonality,
-                memories: memories,
+                model: selectedModel,
+                memories: memories.map(getMemoryText),
                 webSearch: isWebSearchEnabled,
                 githubData: getStoredGitHubData(),
                 file: fileToSend ? {
@@ -1258,7 +1302,10 @@
 
             const res = await fetch("/api/ai", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${idToken}`
+                },
                 body: JSON.stringify(payload)
             });
 
@@ -1330,61 +1377,14 @@
             }
 
             let actionBadgeText = null;
+            const actionsList = doneData && Array.isArray(doneData.actions)
+                ? doneData.actions
+                : (doneData && doneData.action ? [doneData.action] : []);
 
-            if (doneData && doneData.action && typeof doneData.action === "object") {
-                if (doneData.action.type === "create_event" && doneData.action.date && doneData.action.title) {
-                    const events = getCalendarEvents();
-                    if (!events[doneData.action.date]) {
-                        events[doneData.action.date] = [];
-                    }
-                    events[doneData.action.date].push({
-                        title: doneData.action.title,
-                        time: doneData.action.time || "All Day",
-                        startMinutes: doneData.action.startMinutes !== undefined ? doneData.action.startMinutes : null,
-                        endMinutes: doneData.action.endMinutes !== undefined ? doneData.action.endMinutes : null,
-                        source: "manual"
-                    });
-                    try {
-                        localStorage.setItem("easy_there_calendar_events", JSON.stringify(events));
-                    } catch (e) {}
-                    if (window.EasyThereFirebase && window.EasyThereFirebase.syncEventsToCloud) {
-                        window.EasyThereFirebase.syncEventsToCloud(events);
-                    }
-                    actionBadgeText = `Scheduled: "${doneData.action.title}" on ${doneData.action.date} (${doneData.action.time || 'All Day'})`;
-                } else if (doneData.action.type === "create_todo" && doneData.action.text) {
-                    const todos = getTodos();
-                    todos.push({
-                        text: doneData.action.text,
-                        completed: false
-                    });
-                    try {
-                        localStorage.setItem("easy_there_todos", JSON.stringify(todos));
-                    } catch (e) {}
-                    if (window.EasyThereFirebase && window.EasyThereFirebase.syncTodosToCloud) {
-                        window.EasyThereFirebase.syncTodosToCloud(todos);
-                    }
-                    actionBadgeText = `Added To-Do: "${doneData.action.text}"`;
-                } else if (doneData.action.type === "create_project" && doneData.action.title) {
-                    const projects = getProjects();
-                    const cleanTitle = doneData.action.title.trim();
-                    const slug = cleanTitle.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-_]/g, "").replace(/-+/g, "-").replace(/^-|-$/g, "") || "project";
-                    const newProj = {
-                        id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-                        slug: slug,
-                        title: cleanTitle,
-                        description: (doneData.action.description || "").trim(),
-                        color: "default",
-                        createdAt: new Date().toISOString(),
-                        tasks: []
-                    };
-                    projects.unshift(newProj);
-                    try {
-                        localStorage.setItem("easy_there_projects", JSON.stringify(projects));
-                    } catch (e) {}
-                    if (window.EasyThereFirebase && window.EasyThereFirebase.syncProjectsToCloud) {
-                        window.EasyThereFirebase.syncProjectsToCloud(projects);
-                    }
-                    actionBadgeText = `Created Project: "${doneData.action.title}"`;
+            if (actionsList.length > 0 && window.EasyThereAiActions && window.EasyThereAiActions.executeActions) {
+                const badges = window.EasyThereAiActions.executeActions(actionsList);
+                if (badges.length > 0) {
+                    actionBadgeText = badges.join(" • ");
                 }
             }
 
@@ -1392,8 +1392,12 @@
 
             if (doneData && doneData.newMemory && typeof doneData.newMemory === "string") {
                 const cleanMemory = doneData.newMemory.trim();
-                if (cleanMemory && !memories.includes(cleanMemory)) {
-                    memories.push(cleanMemory);
+                const exists = memories.some(function(m) { return getMemoryText(m).toLowerCase() === cleanMemory.toLowerCase(); });
+                if (cleanMemory && !exists) {
+                    memories.push({
+                        id: `mem_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                        text: cleanMemory
+                    });
                     saveMemories();
                     renderMemoriesList();
                     updateInsights();
@@ -1405,7 +1409,7 @@
                 const query = doneData.forgetMemory.trim().toLowerCase();
                 const prevCount = memories.length;
                 memories = memories.filter(function(m) {
-                    return !m.toLowerCase().includes(query);
+                    return getMemoryText(m).trim().toLowerCase() !== query;
                 });
                 if (memories.length !== prevCount) {
                     saveMemories();
@@ -1543,13 +1547,25 @@
         addMemoryForm.addEventListener("submit", function(e) {
             e.preventDefault();
             const text = memoryInputEl.value.trim();
-            if (text && !memories.includes(text)) {
-                memories.push(text);
+            const exists = memories.some(function(m) { return getMemoryText(m).toLowerCase() === text.toLowerCase(); });
+            if (text && !exists) {
+                memories.push({
+                    id: `mem_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                    text: text
+                });
                 memoryInputEl.value = "";
                 saveMemories();
                 renderMemoriesList();
                 updateInsights();
             }
+        });
+    }
+
+    if (modelSelectEl) {
+        modelSelectEl.value = selectedModel;
+        modelSelectEl.addEventListener("change", function() {
+            selectedModel = modelSelectEl.value;
+            savePersonality();
         });
     }
 
@@ -1632,8 +1648,15 @@
                             localStorage.setItem(CUSTOM_PERSONALITY_KEY, customPersonality);
                         } catch (e) {}
                     }
+                    if (cloudSettings.defaultModel) {
+                        selectedModel = cloudSettings.defaultModel;
+                        try {
+                            localStorage.setItem(MODEL_STORAGE_KEY, selectedModel);
+                        } catch (e) {}
+                        if (modelSelectEl) modelSelectEl.value = selectedModel;
+                    }
                     if (Array.isArray(cloudSettings.memories)) {
-                        memories = cloudSettings.memories;
+                        memories = normalizeMemoryList(cloudSettings.memories);
                         try {
                             localStorage.setItem(MEMORIES_STORAGE_KEY, JSON.stringify(memories));
                         } catch (e) {}

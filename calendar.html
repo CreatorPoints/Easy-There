@@ -29,6 +29,7 @@
             <nav class="sidebar-nav">
                 <a href="/" class="nav-item">To-Do</a>
                 <a href="/projects" class="nav-item">Projects</a>
+                <a href="/notes" class="nav-item">Notes</a>
                 <a href="/calendar" class="nav-item active">Calendar</a>
                 <a href="/ai" class="nav-item">AI</a>
                 <a href="/integrations" class="nav-item">Integrations</a>
@@ -86,6 +87,20 @@
                                     <span class="time-sep">to</span>
                                     <input id="calendar-event-end" type="time" value="10:00" aria-label="End time">
                                 </div>
+                                <div class="event-extra-row">
+                                    <label class="field-mini-label" for="calendar-event-recurrence">Repeat</label>
+                                    <select id="calendar-event-recurrence" aria-label="Repeat">
+                                        <option value="none" selected>None</option>
+                                        <option value="daily">Daily</option>
+                                        <option value="weekly">Weekly</option>
+                                        <option value="monthly">Monthly</option>
+                                    </select>
+                                    <label class="field-mini-label" for="calendar-event-url">Link</label>
+                                    <input id="calendar-event-url" type="url" aria-label="Meeting or resource link">
+                                </div>
+                                <label class="field-mini-label" for="calendar-event-notes">Notes</label>
+                                <input id="calendar-event-notes" type="text" aria-label="Event notes">
+                                <div id="calendar-form-error" class="calendar-form-error hidden"></div>
                                 <button type="submit">Add Event</button>
                             </form>
                         </div>
@@ -140,8 +155,11 @@
             </div>
         </div>
     </div>
+    <script src="ai-actions.js"></script>
     <script src="sidebar.js"></script>
     <script src="calendar.js"></script>
     <script src="ai-island.js"></script>
+    <script src="command-palette.js"></script>
+    <script src="sw-register.js"></script>
 </body>
 </html>
