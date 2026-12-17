@@ -2463,6 +2463,106 @@ h2 {
     flex-shrink: 0;
 }
 
+.mcp-endpoint-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 14px;
+}
+
+.mcp-copy-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background-color: #080808;
+    border: 1px solid #1f1f1f;
+    border-radius: 6px;
+    padding: 8px 12px;
+}
+
+.mcp-code-inline {
+    font-family: monospace;
+    font-size: 0.82rem;
+    color: #e4e4e7;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mcp-secret-box {
+    margin-top: 14px;
+    background-color: #080808;
+    border: 1px solid #166534;
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.mcp-secret-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.mcp-secret-title {
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: #4ade80;
+}
+
+.mcp-code-block {
+    margin: 0;
+    background-color: #000000;
+    border: 1px solid #1a1a1a;
+    border-radius: 6px;
+    padding: 10px 12px;
+    font-family: monospace;
+    font-size: 0.78rem;
+    color: #e4e4e7;
+    overflow-x: auto;
+    word-break: break-all;
+}
+
+.mcp-tokens-list {
+    margin-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.mcp-token-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background-color: #080808;
+    border: 1px solid #1a1a1a;
+    border-radius: 6px;
+    padding: 10px 12px;
+}
+
+.mcp-token-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.mcp-token-label {
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: #ffffff;
+}
+
+.mcp-token-meta {
+    font-family: monospace;
+    font-size: 0.74rem;
+    color: #888888;
+}
+
 .user-message .ai-chat-bubble {
     background-color: #ffffff;
     color: #000000;

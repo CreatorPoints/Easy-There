@@ -1061,7 +1061,19 @@
     }
 
     function openSettingsModal() {
-        renderPersonalitySelection();
+        window.EasyThereAI = {
+        reloadSettings: function() {
+            personality = loadPersonality();
+            customPersonality = loadCustomPersonality();
+            memories = loadMemories();
+            renderPersonalitySelection();
+            renderMemoriesList();
+            updateInsights();
+        },
+        refreshInsights: updateInsights
+    };
+
+    renderPersonalitySelection();
         renderMemoriesList();
         if (settingsModal) settingsModal.classList.remove("hidden");
     }
@@ -1077,7 +1089,19 @@
     function selectPersonality(p) {
         personality = p || "helpful";
         savePersonality();
-        renderPersonalitySelection();
+        window.EasyThereAI = {
+        reloadSettings: function() {
+            personality = loadPersonality();
+            customPersonality = loadCustomPersonality();
+            memories = loadMemories();
+            renderPersonalitySelection();
+            renderMemoriesList();
+            updateInsights();
+        },
+        refreshInsights: updateInsights
+    };
+
+    renderPersonalitySelection();
     }
 
     function renderPersonalitySelection() {
@@ -1639,6 +1663,18 @@
             }
         });
     }
+
+    window.EasyThereAI = {
+        reloadSettings: function() {
+            personality = loadPersonality();
+            customPersonality = loadCustomPersonality();
+            memories = loadMemories();
+            renderPersonalitySelection();
+            renderMemoriesList();
+            updateInsights();
+        },
+        refreshInsights: updateInsights
+    };
 
     renderPersonalitySelection();
     renderMemoriesList();

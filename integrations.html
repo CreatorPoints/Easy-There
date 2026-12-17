@@ -103,6 +103,45 @@
                             <div id="github-repos-preview" class="github-repos-preview hidden"></div>
                         </div>
                     </div>
+                    <div class="integration-card" id="mcp-card">
+                        <div class="integration-header">
+                            <div class="integration-info">
+                                <h2>Agent MCP</h2>
+                                <p class="integration-desc">Connect external AI agents via Model Context Protocol (MCP) to read and update tasks, projects, calendar events, and memories in real time.</p>
+                            </div>
+                            <span id="mcp-status-badge" class="status-badge disconnected">Sign In Required</span>
+                        </div>
+                        <div class="integration-body">
+                            <div class="mcp-endpoint-row">
+                                <span class="integration-label">MCP Endpoint URL</span>
+                                <div class="mcp-copy-box">
+                                    <code id="mcp-endpoint-url" class="mcp-code-inline"></code>
+                                    <button type="button" id="mcp-copy-url-btn" class="secondary-btn small-btn">Copy URL</button>
+                                </div>
+                            </div>
+                            <form id="mcp-token-form" class="integration-form">
+                                <label for="mcp-token-label-input" class="integration-label">New Agent Token Label</label>
+                                <div class="integration-input-group">
+                                    <input type="text" id="mcp-token-label-input" class="integration-input" required autocomplete="off" aria-label="Agent token label" value="Antigravity Agent">
+                                    <button type="submit" id="mcp-generate-btn" class="primary-btn">Generate Token</button>
+                                </div>
+                            </form>
+                            <p id="mcp-feedback" class="feedback-msg"></p>
+                            <div id="mcp-secret-box" class="mcp-secret-box hidden">
+                                <div class="mcp-secret-header">
+                                    <span class="mcp-secret-title">Save your token now (shown once)</span>
+                                    <button type="button" id="mcp-copy-token-btn" class="secondary-btn small-btn">Copy Token</button>
+                                </div>
+                                <code id="mcp-generated-token" class="mcp-code-block"></code>
+                                <div class="mcp-secret-header" style="margin-top: 10px;">
+                                    <span class="mcp-secret-title">MCP Client Config JSON</span>
+                                    <button type="button" id="mcp-copy-config-btn" class="secondary-btn small-btn">Copy Config</button>
+                                </div>
+                                <pre id="mcp-config-snippet" class="mcp-code-block"></pre>
+                            </div>
+                            <div id="mcp-tokens-list" class="mcp-tokens-list hidden"></div>
+                        </div>
+                    </div>
                 </div>
             </main>
         </div>

@@ -107,6 +107,20 @@ const ghStatusBadge = document.getElementById("github-status-badge");
 const ghFeedback = document.getElementById("github-feedback");
 const ghPreview = document.getElementById("github-repos-preview");
 
+const mcpStatusBadge = document.getElementById("mcp-status-badge");
+const mcpEndpointUrlEl = document.getElementById("mcp-endpoint-url");
+const mcpCopyUrlBtn = document.getElementById("mcp-copy-url-btn");
+const mcpTokenForm = document.getElementById("mcp-token-form");
+const mcpTokenLabelInput = document.getElementById("mcp-token-label-input");
+const mcpGenerateBtn = document.getElementById("mcp-generate-btn");
+const mcpFeedback = document.getElementById("mcp-feedback");
+const mcpSecretBox = document.getElementById("mcp-secret-box");
+const mcpGeneratedTokenEl = document.getElementById("mcp-generated-token");
+const mcpCopyTokenBtn = document.getElementById("mcp-copy-token-btn");
+const mcpConfigSnippetEl = document.getElementById("mcp-config-snippet");
+const mcpCopyConfigBtn = document.getElementById("mcp-copy-config-btn");
+const mcpTokensListEl = document.getElementById("mcp-tokens-list");
+
 function getStoredGitHubData() {
     try {
         const raw = localStorage.getItem("easy_there_github_data");
@@ -207,6 +221,183 @@ function disconnectGitHub() {
     updateGitHubUI();
 }
 
+function getMcpEndpointUrl() {
+    return `${window.location.origin}/api/mcp`;
+}
+
+function buildMcpClientConfig(token) {
+    return JSON.stringify({
+        mcpServers: {
+            "easy-there": {
+                url: getMcpEndpointUrl(),
+                headers: {
+                    Authorization: `Bearer ${token}`
+                }
+            }
+        }
+    }, null, 2);
+}
+
+function copyTextWithFeedback(text, btn, originalLabel) {
+    if (!text || !navigator.clipboard) return;
+    navigator.clipboard.writeText(text).then(function() {
+        if (btn) {
+            btn.textContent = "Copied";
+            setTimeout(function() {
+                btn.textContent = originalLabel;
+            }, 1800);
+        }
+    }).catch(function() {});
+}
+
+async function refreshMcpUI(user) {
+    if (mcpEndpointUrlEl) {
+        mcpEndpointUrlEl.textContent = getMcpEndpointUrl();
+    }
+    if (!mcpStatusBadge) return;
+
+    const activeUser = user !== undefined ? user : (window.EasyThereFirebase ? window.EasyThereFirebase.getCurrentUser() : null);
+
+    if (!activeUser) {
+        mcpStatusBadge.textContent = "Sign In Required";
+        mcpStatusBadge.className = "status-badge disconnected";
+        if (mcpGenerateBtn) mcpGenerateBtn.disabled = true;
+        if (mcpTokenLabelInput) mcpTokenLabelInput.disabled = true;
+        if (mcpTokensListEl) {
+            mcpTokensListEl.classList.add("hidden");
+            mcpTokensListEl.innerHTML = "";
+        }
+        if (mcpSecretBox) mcpSecretBox.classList.add("hidden");
+        if (mcpFeedback) {
+            mcpFeedback.textContent = "Sign in with Google above to generate MCP tokens and sync changes in real time.";
+            mcpFeedback.style.color = "#888888";
+        }
+        return;
+    }
+
+    if (mcpGenerateBtn) mcpGenerateBtn.disabled = false;
+    if (mcpTokenLabelInput) mcpTokenLabelInput.disabled = false;
+    if (mcpFeedback && mcpFeedback.textContent.includes("Sign in with Google")) {
+        mcpFeedback.textContent = "";
+    }
+
+    const tokens = window.EasyThereFirebase && window.EasyThereFirebase.listMcpTokens
+        ? await window.EasyThereFirebase.listMcpTokens()
+        : [];
+
+    if (tokens.length > 0) {
+        mcpStatusBadge.textContent = `${tokens.length} Active Token${tokens.length > 1 ? "s" : ""}`;
+        mcpStatusBadge.className = "status-badge connected";
+    } else {
+        mcpStatusBadge.textContent = "No Tokens";
+        mcpStatusBadge.className = "status-badge disconnected";
+    }
+
+    if (mcpTokensListEl) {
+        mcpTokensListEl.innerHTML = "";
+        if (tokens.length === 0) {
+            mcpTokensListEl.classList.add("hidden");
+        } else {
+            mcpTokensListEl.classList.remove("hidden");
+            tokens.forEach(function(item) {
+                const row = document.createElement("div");
+                row.className = "mcp-token-row";
+
+                const info = document.createElement("div");
+                info.className = "mcp-token-info";
+
+                const labelEl = document.createElement("span");
+                labelEl.className = "mcp-token-label";
+                labelEl.textContent = item.label;
+
+                const metaEl = document.createElement("span");
+                metaEl.className = "mcp-token-meta";
+                const datePart = item.createdAtIso ? ` • ${item.createdAtIso.slice(0, 10)}` : "";
+                metaEl.textContent = `${item.prefix}${datePart}`;
+
+                info.appendChild(labelEl);
+                info.appendChild(metaEl);
+
+                const revokeBtn = document.createElement("button");
+                revokeBtn.type = "button";
+                revokeBtn.className = "secondary-btn small-btn";
+                revokeBtn.textContent = "Revoke";
+                revokeBtn.addEventListener("click", async function() {
+                    if (!window.EasyThereFirebase || !window.EasyThereFirebase.revokeMcpToken) return;
+                    revokeBtn.disabled = true;
+                    try {
+                        await window.EasyThereFirebase.revokeMcpToken(item.tokenHash);
+                        if (mcpFeedback) {
+                            mcpFeedback.textContent = `Revoked token "${item.label}".`;
+                            mcpFeedback.style.color = "#888888";
+                        }
+                        await refreshMcpUI();
+                    } catch (err) {
+                        revokeBtn.disabled = false;
+                        if (mcpFeedback) {
+                            mcpFeedback.textContent = "Failed to revoke token.";
+                            mcpFeedback.style.color = "#f87171";
+                        }
+                    }
+                });
+
+                row.appendChild(info);
+                row.appendChild(revokeBtn);
+                mcpTokensListEl.appendChild(row);
+            });
+        }
+    }
+}
+
+if (mcpCopyUrlBtn) {
+    mcpCopyUrlBtn.addEventListener("click", function() {
+        copyTextWithFeedback(getMcpEndpointUrl(), mcpCopyUrlBtn, "Copy URL");
+    });
+}
+
+if (mcpCopyTokenBtn && mcpGeneratedTokenEl) {
+    mcpCopyTokenBtn.addEventListener("click", function() {
+        copyTextWithFeedback(mcpGeneratedTokenEl.textContent, mcpCopyTokenBtn, "Copy Token");
+    });
+}
+
+if (mcpCopyConfigBtn && mcpConfigSnippetEl) {
+    mcpCopyConfigBtn.addEventListener("click", function() {
+        copyTextWithFeedback(mcpConfigSnippetEl.textContent, mcpCopyConfigBtn, "Copy Config");
+    });
+}
+
+if (mcpTokenForm) {
+    mcpTokenForm.addEventListener("submit", async function(e) {
+        e.preventDefault();
+        if (!window.EasyThereFirebase || !window.EasyThereFirebase.createMcpToken) return;
+        const label = mcpTokenLabelInput ? mcpTokenLabelInput.value.trim() : "Agent Token";
+        if (mcpGenerateBtn) mcpGenerateBtn.disabled = true;
+        if (mcpFeedback) {
+            mcpFeedback.textContent = "Generating secure MCP token...";
+            mcpFeedback.style.color = "#888888";
+        }
+        try {
+            const created = await window.EasyThereFirebase.createMcpToken(label);
+            if (mcpGeneratedTokenEl) mcpGeneratedTokenEl.textContent = created.token;
+            if (mcpConfigSnippetEl) mcpConfigSnippetEl.textContent = buildMcpClientConfig(created.token);
+            if (mcpSecretBox) mcpSecretBox.classList.remove("hidden");
+            if (mcpFeedback) {
+                mcpFeedback.textContent = `Token "${created.label}" created. Copy it now — it won't be shown again.`;
+                mcpFeedback.style.color = "#4ade80";
+            }
+            await refreshMcpUI();
+        } catch (err) {
+            if (mcpFeedback) {
+                mcpFeedback.textContent = err.message || "Failed to generate MCP token.";
+                mcpFeedback.style.color = "#f87171";
+            }
+        } finally {
+            if (mcpGenerateBtn) mcpGenerateBtn.disabled = false;
+        }
+    });
+}
+
 if (ghForm) {
     ghForm.addEventListener("submit", function(e) {
         e.preventDefault();
@@ -223,6 +414,7 @@ if (ghDisconnectBtn) {
 if (window.EasyThereFirebase) {
     window.EasyThereFirebase.onUserChanged(async function(user) {
         updateFirebaseUI(user);
+        await refreshMcpUI(user);
         if (user) {
             const cloudIntegrations = await window.EasyThereFirebase.fetchIntegrationsFromCloud();
             if (cloudIntegrations) {
@@ -237,3 +429,4 @@ if (window.EasyThereFirebase) {
 
 updateUI();
 updateGitHubUI();
+refreshMcpUI();
