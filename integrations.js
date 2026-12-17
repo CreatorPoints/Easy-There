@@ -755,6 +755,15 @@ async function refreshPushUI() {
         pushStatusBadge.className = "status-badge connected";
         if (pushEnableBtn) pushEnableBtn.classList.add("hidden");
         if (pushDisableBtn) pushDisableBtn.classList.remove("hidden");
+    } else if (state.permission === "granted") {
+        pushStatusBadge.textContent = `OS Active (${state.platform})`;
+        pushStatusBadge.className = "status-badge connected";
+        if (pushEnableBtn) {
+            pushEnableBtn.classList.remove("hidden");
+            pushEnableBtn.disabled = false;
+            pushEnableBtn.textContent = "Retry Closed-App Push";
+        }
+        if (pushDisableBtn) pushDisableBtn.classList.add("hidden");
     } else if (state.permission === "denied") {
         pushStatusBadge.textContent = "Blocked";
         pushStatusBadge.className = "status-badge disconnected";
@@ -784,10 +793,15 @@ if (pushEnableBtn) {
             pushFeedback.style.color = "#888888";
         }
         try {
-            await window.EasyThereNotifications.enablePushNotifications();
+            const res = await window.EasyThereNotifications.enablePushNotifications();
             if (pushFeedback) {
-                pushFeedback.textContent = "Cross-OS background push notifications enabled for this device.";
-                pushFeedback.style.color = "#4ade80";
+                if (res && res.subscribed) {
+                    pushFeedback.textContent = "Cross-OS background push notifications enabled for this device.";
+                    pushFeedback.style.color = "#4ade80";
+                } else if (res && res.osGranted) {
+                    pushFeedback.textContent = res.hint || "OS notifications enabled while open.";
+                    pushFeedback.style.color = "#fbbf24";
+                }
             }
             await refreshPushUI();
         } catch (err) {
