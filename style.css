@@ -4302,3 +4302,25 @@ h2 {
         grid-template-columns: 1fr;
     }
 }
+
+.ai-confirm-box {
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background-color: rgba(248, 113, 113, 0.08);
+    border: 1px solid rgba(248, 113, 113, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ai-confirm-title {
+    font-size: 0.82rem;
+    color: #fca5a5;
+}
+
+.ai-confirm-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}

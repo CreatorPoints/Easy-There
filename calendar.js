@@ -354,6 +354,9 @@ function deleteEventByTarget(ev, year, month, day) {
         delete events[ev.originDate];
     }
     saveEvents(events);
+    if (removed && removed.id && window.EasyThereFirebase && window.EasyThereFirebase.deleteEventFromCloud) {
+        window.EasyThereFirebase.deleteEventFromCloud(removed.id);
+    }
     if (removed && removed.googleEventId && window.EasyThereFirebase && window.EasyThereFirebase.deleteGoogleCalendarEvent) {
         window.EasyThereFirebase.deleteGoogleCalendarEvent(removed.googleEventId);
     }

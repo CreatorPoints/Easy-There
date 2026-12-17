@@ -39,11 +39,60 @@
         }) || null;
     }
 
-    function executeActions(rawActions) {
-        const actions = Array.isArray(rawActions) ? rawActions : [];
+    function isDestructiveAction(act) {
+        if (!act || typeof act !== "object") return false;
+        if (act.type === "delete_todo" || act.type === "delete_event") return true;
+        if (act.type === "update_project" && act.status === "archived") return true;
+        return false;
+    }
+
+    function describeAction(act) {
+        if (!act || typeof act !== "object") return "Confirm action";
+        if (act.type === "delete_todo") {
+            const todos = readJson("easy_there_todos", []);
+            const found = todos.find(function(t) { return act.id && t.id === act.id; });
+            return `Delete To-Do "${found ? found.text : act.id}"`;
+        }
+        if (act.type === "delete_event") {
+            const events = readJson("easy_there_calendar_events", {});
+            for (const list of Object.values(events && typeof events === "object" ? events : {})) {
+                if (!Array.isArray(list)) continue;
+                const found = list.find(function(ev) { return act.id && ev.id === act.id; });
+                if (found) return `Delete Event "${found.title || act.id}"`;
+            }
+            return `Delete Event "${act.id || "selected"}"`;
+        }
+        if (act.type === "update_project" && act.status === "archived") {
+            return `Archive Project "${act.project || ""}"`;
+        }
+        return act.type || "Action";
+    }
+
+    function partitionActions(rawActions) {
+        const safe = [];
+        const destructive = [];
+        (Array.isArray(rawActions) ? rawActions : []).forEach(function(act) {
+            if (!act || typeof act !== "object") return;
+            if (isDestructiveAction(act)) {
+                destructive.push({ action: act, summary: describeAction(act) });
+            } else {
+                safe.push(act);
+            }
+        });
+        return { safe: safe, destructive: destructive };
+    }
+
+    function executeActions(rawActions, options) {
+        const allowDestructive = Boolean(options && options.allowDestructive);
+        const actions = (Array.isArray(rawActions) ? rawActions : []).filter(function(act) {
+            if (!act || typeof act !== "object") return false;
+            return allowDestructive || !isDestructiveAction(act);
+        });
         if (actions.length === 0) return [];
 
         const badges = [];
+        const deletedTodoIds = [];
+        const deletedEventIds = [];
         let todos = readJson("easy_there_todos", []);
         let events = readJson("easy_there_calendar_events", {});
         let projects = readJson("easy_there_projects", []);
@@ -96,6 +145,7 @@
                 todos = todos.filter(function(t) { return t.id !== act.id; });
                 if (todos.length !== prevLen) {
                     todosDirty = true;
+                    deletedTodoIds.push(act.id);
                     badges.push("Deleted To-Do");
                 }
             } else if (type === "create_event" && act.date && act.title) {
@@ -143,6 +193,7 @@
                         if (next.length === 0) delete events[d];
                         else events[d] = next;
                         eventsDirty = true;
+                        deletedEventIds.push(act.id);
                         badges.push("Deleted Event");
                         break;
                     }
@@ -234,12 +285,22 @@
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncTodosToCloud) {
                 window.EasyThereFirebase.syncTodosToCloud(todos);
             }
+            if (window.EasyThereFirebase && window.EasyThereFirebase.deleteTodoFromCloud) {
+                deletedTodoIds.forEach(function(id) {
+                    window.EasyThereFirebase.deleteTodoFromCloud(id);
+                });
+            }
             if (window.EasyThereTodo && window.EasyThereTodo.reload) window.EasyThereTodo.reload();
         }
         if (eventsDirty) {
             writeJson("easy_there_calendar_events", events);
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncEventsToCloud) {
                 window.EasyThereFirebase.syncEventsToCloud(events);
+            }
+            if (window.EasyThereFirebase && window.EasyThereFirebase.deleteEventFromCloud) {
+                deletedEventIds.forEach(function(id) {
+                    window.EasyThereFirebase.deleteEventFromCloud(id);
+                });
             }
             if (window.EasyThereCalendar && window.EasyThereCalendar.reload) window.EasyThereCalendar.reload();
         }
@@ -262,6 +323,7 @@
     }
 
     window.EasyThereAiActions = {
-        executeActions: executeActions
+        executeActions: executeActions,
+        partitionActions: partitionActions
     };
 })();

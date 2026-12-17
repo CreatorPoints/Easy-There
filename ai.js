@@ -830,6 +830,51 @@
                 bubbleWrap.appendChild(badge);
             }
 
+            if (Array.isArray(msg.pendingActions) && msg.pendingActions.length > 0 && window.EasyThereAiActions) {
+                const confirmBox = document.createElement("div");
+                confirmBox.className = "ai-confirm-box";
+
+                const confirmText = document.createElement("div");
+                confirmText.className = "ai-confirm-title";
+                confirmText.textContent = `Confirm destructive action: ${msg.pendingActions.map(function(p) { return p.summary; }).join("; ")}`;
+
+                const confirmBtns = document.createElement("div");
+                confirmBtns.className = "ai-confirm-actions";
+
+                const confirmBtn = document.createElement("button");
+                confirmBtn.type = "button";
+                confirmBtn.className = "primary-btn small-btn";
+                confirmBtn.textContent = "Confirm";
+                confirmBtn.addEventListener("click", function() {
+                    const badges = window.EasyThereAiActions.executeActions(
+                        msg.pendingActions.map(function(p) { return p.action; }),
+                        { allowDestructive: true }
+                    );
+                    if (badges.length > 0) {
+                        msg.actionInfo = msg.actionInfo ? `${msg.actionInfo} • ${badges.join(" • ")}` : badges.join(" • ");
+                    }
+                    msg.pendingActions = [];
+                    saveChats();
+                    renderMessages();
+                });
+
+                const cancelBtn = document.createElement("button");
+                cancelBtn.type = "button";
+                cancelBtn.className = "secondary-btn small-btn";
+                cancelBtn.textContent = "Dismiss";
+                cancelBtn.addEventListener("click", function() {
+                    msg.pendingActions = [];
+                    saveChats();
+                    renderMessages();
+                });
+
+                confirmBtns.appendChild(confirmBtn);
+                confirmBtns.appendChild(cancelBtn);
+                confirmBox.appendChild(confirmText);
+                confirmBox.appendChild(confirmBtns);
+                bubbleWrap.appendChild(confirmBox);
+            }
+
             if (msg.memoryInfo) {
                 const memBadge = document.createElement("div");
                 memBadge.className = "ai-action-badge ai-memory-badge";
@@ -1187,8 +1232,11 @@
             `;
 
             delBtn.addEventListener("click", function() {
-                memories.splice(idx, 1);
+                const removed = memories.splice(idx, 1)[0];
                 saveMemories();
+                if (removed && typeof removed === "object" && removed.id && window.EasyThereFirebase && window.EasyThereFirebase.deleteMemoryFromCloud) {
+                    window.EasyThereFirebase.deleteMemoryFromCloud(removed.id);
+                }
                 renderMemoriesList();
                 updateInsights();
             });
@@ -1377,14 +1425,26 @@
             }
 
             let actionBadgeText = null;
+            let pendingDestructive = [];
             const actionsList = doneData && Array.isArray(doneData.actions)
                 ? doneData.actions
                 : (doneData && doneData.action ? [doneData.action] : []);
 
-            if (actionsList.length > 0 && window.EasyThereAiActions && window.EasyThereAiActions.executeActions) {
-                const badges = window.EasyThereAiActions.executeActions(actionsList);
-                if (badges.length > 0) {
-                    actionBadgeText = badges.join(" • ");
+            if (actionsList.length > 0 && window.EasyThereAiActions) {
+                if (window.EasyThereAiActions.partitionActions) {
+                    const split = window.EasyThereAiActions.partitionActions(actionsList);
+                    if (split.safe.length > 0) {
+                        const badges = window.EasyThereAiActions.executeActions(split.safe);
+                        if (badges.length > 0) {
+                            actionBadgeText = badges.join(" • ");
+                        }
+                    }
+                    pendingDestructive = split.destructive;
+                } else if (window.EasyThereAiActions.executeActions) {
+                    const badges = window.EasyThereAiActions.executeActions(actionsList);
+                    if (badges.length > 0) {
+                        actionBadgeText = badges.join(" • ");
+                    }
                 }
             }
 
@@ -1408,11 +1468,19 @@
             if (doneData && doneData.forgetMemory && typeof doneData.forgetMemory === "string") {
                 const query = doneData.forgetMemory.trim().toLowerCase();
                 const prevCount = memories.length;
+                const removedMemIds = [];
                 memories = memories.filter(function(m) {
-                    return getMemoryText(m).trim().toLowerCase() !== query;
+                    const keep = getMemoryText(m).trim().toLowerCase() !== query;
+                    if (!keep && m && typeof m === "object" && m.id) removedMemIds.push(m.id);
+                    return keep;
                 });
                 if (memories.length !== prevCount) {
                     saveMemories();
+                    if (window.EasyThereFirebase && window.EasyThereFirebase.deleteMemoryFromCloud) {
+                        removedMemIds.forEach(function(id) {
+                            window.EasyThereFirebase.deleteMemoryFromCloud(id);
+                        });
+                    }
                     renderMemoriesList();
                     updateInsights();
                     memoryBadgeText = `Forgot: "${doneData.forgetMemory.trim()}"`;
@@ -1421,6 +1489,7 @@
 
             assistantMsg.content = accumulatedText;
             assistantMsg.actionInfo = actionBadgeText;
+            assistantMsg.pendingActions = pendingDestructive;
             assistantMsg.memoryInfo = memoryBadgeText;
             assistantMsg.webSearchUsed = Boolean(doneData && doneData.webSearchUsed);
 

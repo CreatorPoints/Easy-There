@@ -63,34 +63,34 @@
             localStorage.setItem("easy_there_todos", JSON.stringify(parsed.todos));
             if (window.EasyThereTodo && window.EasyThereTodo.reload) window.EasyThereTodo.reload();
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncTodosToCloud) {
-                await window.EasyThereFirebase.syncTodosToCloud(parsed.todos);
+                await window.EasyThereFirebase.syncTodosToCloud(parsed.todos, { allowDelete: true });
             }
         }
         if (Array.isArray(parsed.projects)) {
             localStorage.setItem("easy_there_projects", JSON.stringify(parsed.projects));
             if (window.EasyThereProjects && window.EasyThereProjects.reload) window.EasyThereProjects.reload();
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncProjectsToCloud) {
-                await window.EasyThereFirebase.syncProjectsToCloud(parsed.projects);
+                await window.EasyThereFirebase.syncProjectsToCloud(parsed.projects, { allowDelete: true });
             }
         }
         if (parsed.events && typeof parsed.events === "object" && !Array.isArray(parsed.events)) {
             localStorage.setItem("easy_there_calendar_events", JSON.stringify(parsed.events));
             if (window.EasyThereCalendar && window.EasyThereCalendar.reload) window.EasyThereCalendar.reload();
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncEventsToCloud) {
-                await window.EasyThereFirebase.syncEventsToCloud(parsed.events);
+                await window.EasyThereFirebase.syncEventsToCloud(parsed.events, { allowDelete: true });
             }
         }
         if (Array.isArray(parsed.notes)) {
             localStorage.setItem("easy_there_notes", JSON.stringify(parsed.notes));
             if (window.EasyThereNotes && window.EasyThereNotes.reload) window.EasyThereNotes.reload();
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncNotesToCloud) {
-                await window.EasyThereFirebase.syncNotesToCloud(parsed.notes);
+                await window.EasyThereFirebase.syncNotesToCloud(parsed.notes, { allowDelete: true });
             }
         }
         if (Array.isArray(parsed.memories)) {
             localStorage.setItem("easy_there_ai_memories", JSON.stringify(parsed.memories));
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncMemoriesToCloud) {
-                await window.EasyThereFirebase.syncMemoriesToCloud(parsed.memories);
+                await window.EasyThereFirebase.syncMemoriesToCloud(parsed.memories, { allowDelete: true });
             }
         }
         return {

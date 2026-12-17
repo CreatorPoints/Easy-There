@@ -10,20 +10,50 @@ const ALLOWED_MODELS = new Set([
 
 const rateWindowByUser = new Map();
 
-function checkRateLimit(uid) {
-    const now = Date.now();
-    const record = rateWindowByUser.get(uid) || [];
-    const recentHour = record.filter(ts => now - ts < 3600000);
+function evaluateRateTimestamps(timestamps, now) {
+    const recentHour = timestamps.filter(ts => Number.isFinite(ts) && now - ts < 3600000);
     const recentMinute = recentHour.filter(ts => now - ts < 60000);
     if (recentMinute.length >= 25) {
-        return { allowed: false, retryAfter: 60 };
+        return { allowed: false, retryAfter: 60, recentHour };
     }
     if (recentHour.length >= 200) {
-        return { allowed: false, retryAfter: 300 };
+        return { allowed: false, retryAfter: 300, recentHour };
     }
     recentHour.push(now);
-    rateWindowByUser.set(uid, recentHour);
-    return { allowed: true, retryAfter: 0 };
+    return { allowed: true, retryAfter: 0, recentHour };
+}
+
+async function checkRateLimit(uid) {
+    const now = Date.now();
+    const sa = fsHelper.getServiceAccountConfig();
+    if (sa) {
+        try {
+            const accessToken = await fsHelper.getAccessToken(sa);
+            const projectId = sa.project_id || fsHelper.PROJECT_ID;
+            const docPath = `users/${encodeURIComponent(uid)}/rate_limits/ai`;
+            const existing = await fsHelper.getDoc(projectId, accessToken, docPath);
+            const prevList = existing && existing.data && Array.isArray(existing.data.timestamps)
+                ? existing.data.timestamps
+                : [];
+            const verdict = evaluateRateTimestamps(prevList, now);
+            if (!verdict.allowed) {
+                return { allowed: false, retryAfter: verdict.retryAfter };
+            }
+            await fsHelper.patchDoc(
+                projectId,
+                accessToken,
+                docPath,
+                { timestamps: verdict.recentHour, updatedAt: new Date(now).toISOString() },
+                existing ? existing.updateTime : undefined
+            );
+            return { allowed: true, retryAfter: 0 };
+        } catch (e) {}
+    }
+
+    const record = rateWindowByUser.get(uid) || [];
+    const fallbackVerdict = evaluateRateTimestamps(record, now);
+    rateWindowByUser.set(uid, fallbackVerdict.recentHour);
+    return { allowed: fallbackVerdict.allowed, retryAfter: fallbackVerdict.retryAfter };
 }
 
 function isSafePublicHttpUrl(rawUrl) {
@@ -322,7 +352,7 @@ module.exports = async function handler(req, res) {
         return res.status(401).json({ error: 'Sign in with Google to use Easy There AI.' });
     }
 
-    const limitStatus = checkRateLimit(authUser.uid);
+    const limitStatus = await checkRateLimit(authUser.uid);
     if (!limitStatus.allowed) {
         res.setHeader('Retry-After', String(limitStatus.retryAfter));
         return res.status(429).json({ error: 'Rate limit exceeded. Please wait before sending another request.' });

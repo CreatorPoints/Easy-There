@@ -380,9 +380,10 @@ function startRealtimeUserSync(user) {
     });
 }
 
-async function diffSyncSubcollection(subName, docsList) {
+async function diffSyncSubcollection(subName, docsList, options) {
     const database = getDb();
     if (!database || !currentUser) return;
+    const allowDelete = Boolean(options && options.allowDelete);
     try {
         const colRef = database.collection("users").doc(currentUser.uid).collection(subName);
         const map = knownSubDocs[subName];
@@ -408,11 +409,13 @@ async function diffSyncSubcollection(subName, docsList) {
                 ops.push({ type: "set", ref: colRef.doc(id), data: docObj, id: id, serialized: serialized });
             }
         });
-        map.forEach(function(_, id) {
-            if (!nextMap.has(id)) {
-                ops.push({ type: "delete", ref: colRef.doc(id), id: id });
-            }
-        });
+        if (allowDelete) {
+            map.forEach(function(_, id) {
+                if (!nextMap.has(id)) {
+                    ops.push({ type: "delete", ref: colRef.doc(id), id: id });
+                }
+            });
+        }
 
         if (ops.length === 0) return;
 
@@ -435,6 +438,19 @@ async function diffSyncSubcollection(subName, docsList) {
                 }
             });
         }
+    } catch (e) {
+        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
+            db = null;
+        }
+    }
+}
+
+async function deleteSubdoc(subName, id) {
+    const database = getDb();
+    if (!database || !currentUser || !id) return;
+    try {
+        knownSubDocs[subName].delete(String(id));
+        await database.collection("users").doc(currentUser.uid).collection(subName).doc(String(id)).delete();
     } catch (e) {
         if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
             db = null;
@@ -671,9 +687,13 @@ function onUserChanged(callback) {
     }
 }
 
-async function syncTodosToCloud(todos) {
+async function syncTodosToCloud(todos, options) {
     const list = Array.isArray(todos) ? todos.map(normalizeTodoDoc) : [];
-    await diffSyncSubcollection("todos", list);
+    await diffSyncSubcollection("todos", list, options);
+}
+
+async function deleteTodoFromCloud(id) {
+    await deleteSubdoc("todos", id);
 }
 
 async function fetchTodosFromCloud() {
@@ -681,9 +701,13 @@ async function fetchTodosFromCloud() {
     return list ? sortByCreatedOrUpdated(list) : null;
 }
 
-async function syncEventsToCloud(eventsMap) {
+async function syncEventsToCloud(eventsMap, options) {
     const list = flattenEventsMap(eventsMap);
-    await diffSyncSubcollection("events", list);
+    await diffSyncSubcollection("events", list, options);
+}
+
+async function deleteEventFromCloud(id) {
+    await deleteSubdoc("events", id);
 }
 
 async function fetchEventsFromCloud() {
@@ -693,9 +717,13 @@ async function fetchEventsFromCloud() {
     return list ? groupEventsList(list) : null;
 }
 
-async function syncProjectsToCloud(projects) {
+async function syncProjectsToCloud(projects, options) {
     const list = Array.isArray(projects) ? projects.map(normalizeProjectDoc) : [];
-    await diffSyncSubcollection("projects", list);
+    await diffSyncSubcollection("projects", list, options);
+}
+
+async function deleteProjectFromCloud(id) {
+    await deleteSubdoc("projects", id);
 }
 
 async function fetchProjectsFromCloud() {
@@ -703,11 +731,15 @@ async function fetchProjectsFromCloud() {
     return list ? sortByCreatedOrUpdated(list).reverse() : null;
 }
 
-async function syncMemoriesToCloud(memories) {
+async function syncMemoriesToCloud(memories, options) {
     const list = Array.isArray(memories) ? memories.map(normalizeMemoryDoc).filter(function(m) {
         return Boolean(m.text);
     }) : [];
-    await diffSyncSubcollection("memories", list);
+    await diffSyncSubcollection("memories", list, options);
+}
+
+async function deleteMemoryFromCloud(id) {
+    await deleteSubdoc("memories", id);
 }
 
 async function fetchMemoriesFromCloud() {
@@ -715,9 +747,13 @@ async function fetchMemoriesFromCloud() {
     return list ? sortByCreatedOrUpdated(list) : null;
 }
 
-async function syncNotesToCloud(notes) {
+async function syncNotesToCloud(notes, options) {
     const list = Array.isArray(notes) ? notes.map(normalizeNoteDoc) : [];
-    await diffSyncSubcollection("notes", list);
+    await diffSyncSubcollection("notes", list, options);
+}
+
+async function deleteNoteFromCloud(id) {
+    await deleteSubdoc("notes", id);
 }
 
 async function fetchNotesFromCloud() {
@@ -1015,14 +1051,19 @@ window.EasyThereFirebase = {
     getIdToken: getIdToken,
     onUserChanged: onUserChanged,
     syncTodosToCloud: syncTodosToCloud,
+    deleteTodoFromCloud: deleteTodoFromCloud,
     fetchTodosFromCloud: fetchTodosFromCloud,
     syncEventsToCloud: syncEventsToCloud,
+    deleteEventFromCloud: deleteEventFromCloud,
     fetchEventsFromCloud: fetchEventsFromCloud,
     syncProjectsToCloud: syncProjectsToCloud,
+    deleteProjectFromCloud: deleteProjectFromCloud,
     fetchProjectsFromCloud: fetchProjectsFromCloud,
     syncMemoriesToCloud: syncMemoriesToCloud,
+    deleteMemoryFromCloud: deleteMemoryFromCloud,
     fetchMemoriesFromCloud: fetchMemoriesFromCloud,
     syncNotesToCloud: syncNotesToCloud,
+    deleteNoteFromCloud: deleteNoteFromCloud,
     fetchNotesFromCloud: fetchNotesFromCloud,
     syncChatsToCloud: syncChatsToCloud,
     fetchChatsFromCloud: fetchChatsFromCloud,
