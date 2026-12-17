@@ -40,7 +40,8 @@ function getDb() {
         try {
             db = firebase.firestore();
             db.settings({
-                experimentalForceLongPolling: true
+                experimentalForceLongPolling: true,
+                merge: true
             });
         } catch (e) {
             db = null;
