@@ -40,7 +40,6 @@
     function getCurrentPage() {
         const path = window.location.pathname.toLowerCase();
         if (path.includes("calendar")) return "Calendar";
-        if (path.includes("conference")) return "Conference";
         if (path.includes("integration")) return "Integrations";
         if (path.includes("project")) return "Projects";
         return "To-Do";
@@ -87,15 +86,6 @@
     function getProjects() {
         try {
             const raw = localStorage.getItem("easy_there_projects");
-            return raw ? JSON.parse(raw) : [];
-        } catch (e) {
-            return [];
-        }
-    }
-
-    function getTranscripts() {
-        try {
-            const raw = localStorage.getItem("easy_there_transcripts");
             return raw ? JSON.parse(raw) : [];
         } catch (e) {
             return [];
@@ -206,7 +196,6 @@
                 gcalEvents: getGcalEvents(),
                 todos: getTodos(),
                 projects: getProjects(),
-                transcripts: getTranscripts(),
                 history: conversationHistory.slice(-6),
                 personality: getAiPersonality(),
                 customPersonality: getAiCustomPersonality(),
