@@ -34,7 +34,6 @@
                 <a href="/" class="nav-item">To-Do</a>
                 <a href="/projects" class="nav-item">Projects</a>
                 <a href="/calendar" class="nav-item">Calendar</a>
-                <a href="/conference" class="nav-item">Conference</a>
                 <a href="/ai" class="nav-item active">AI</a>
                 <a href="/integrations" class="nav-item">Integrations</a>
             </nav>
@@ -59,7 +58,7 @@
                             </svg>
                             <h1>Easy There AI</h1>
                         </div>
-                        <p class="subtitle">Intelligent assistant for your schedule, tasks, meetings, and projects.</p>
+                        <p class="subtitle">Intelligent assistant for your schedule, tasks, projects, and integrations.</p>
                     </div>
                     <div class="ai-header-actions">
                         <button type="button" class="secondary-btn" id="ai-settings-btn" aria-label="Open AI settings">
@@ -95,10 +94,6 @@
                     <div class="ai-insight-pill">
                         <span class="ai-insight-label">Projects</span>
                         <span class="ai-insight-val" id="ai-insight-projects">0</span>
-                    </div>
-                    <div class="ai-insight-pill">
-                        <span class="ai-insight-label">Transcripts</span>
-                        <span class="ai-insight-val" id="ai-insight-transcripts">0</span>
                     </div>
                     <div class="ai-insight-pill" id="ai-insight-memories-pill" role="button" tabindex="0" style="cursor: pointer;" aria-label="View AI memories">
                         <span class="ai-insight-label">Memories</span>
@@ -163,7 +158,6 @@
                             <button type="button" class="ai-suggestion-chip" data-prompt="What's on my schedule today?">What's on my schedule today?</button>
                             <button type="button" class="ai-suggestion-chip" data-prompt="What tasks are pending?">What tasks are pending?</button>
                             <button type="button" class="ai-suggestion-chip" data-prompt="What projects am I working on?">What projects am I working on?</button>
-                            <button type="button" class="ai-suggestion-chip" data-prompt="Summarize my latest meeting transcript">Summarize latest meeting</button>
                             <button type="button" class="ai-suggestion-chip" data-prompt="Schedule lunch tomorrow at 1:00 PM">Schedule lunch tomorrow 1 PM</button>
                         </div>
                         <div class="ai-chat-thread" id="ai-chat-thread"></div>

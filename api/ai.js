@@ -24,7 +24,6 @@ module.exports = async function handler(req, res) {
         gcalEvents,
         todos,
         projects,
-        transcripts,
         history,
         personality,
         customPersonality,
@@ -148,8 +147,6 @@ module.exports = async function handler(req, res) {
         });
     }
 
-    const isMeetingQuery = /(\btranscript\b|\bmeeting\b|\bcall\b|\brecap\b|\bconference\b|\bdiscussed\b|\btalked about\b)/i.test(sanitizedPrompt);
-
     function formatSchedule(todayStr, manual, gcal) {
         const combined = {};
         const todayDate = new Date(todayStr || Date.now());
@@ -194,20 +191,6 @@ module.exports = async function handler(req, res) {
             const st = typeof item === 'object' && item.completed ? '[x]' : '[ ]';
             return `${st} ${text}`;
         }).join('; ');
-    }
-
-    function formatTranscripts(list) {
-        if (!Array.isArray(list) || list.length === 0) return 'None.';
-        if (!isMeetingQuery) {
-            return list.slice(0, 5).map(t => `${t.name || t.roomName || 'Meeting'} (${t.date || ''})`).join(', ');
-        }
-        return list.slice(0, 3).map(t => {
-            const name = t.name || `${t.roomName || 'Meeting'}-${t.date || ''}`;
-            const lines = Array.isArray(t.lines)
-                ? t.lines.slice(0, 25).map(l => `${l.speaker || 'Speaker'}: ${l.text || ''}`).join(' | ')
-                : (t.fullText ? t.fullText.slice(0, 800) : 'No lines recorded');
-            return `${name}: ${lines}`;
-        }).join('\n');
     }
 
     function formatProjects(list) {
@@ -265,7 +248,6 @@ module.exports = async function handler(req, res) {
     const scheduleText = formatSchedule(todayVal, calendarEvents, gcalEvents);
     const todosText = formatTodos(todos);
     const projectsText = formatProjects(projects);
-    const transcriptsText = formatTranscripts(transcripts);
     const memoriesText = formatMemories(memories);
     const githubText = formatGitHub(githubData);
     const webSearchText = formatWebResults(webSearchResults);
@@ -378,7 +360,6 @@ User State:
 - GitHub: ${githubText}
 - Slack: ${slackInfo}
 - Hack Club Mail & Shipments: ${mailInfo}
-- Transcripts: ${transcriptsText}
 ${webSearchText ? `\nLive Search Results:\n${webSearchText}\n` : ''}
 Rules:
 1. Output valid JSON only with "message" as the first key:
@@ -390,7 +371,7 @@ Rules:
   "forgetMemory": null | "phrase to remove",
   "webSearchUsed": boolean
 }
-2. Questions: Answer directly using schedule, to-dos, projects, transcripts, GitHub, Slack, or Hack Club Mail. Resolve pronouns from history. When asked about sponsors, announcements, rules, people, or discussions, check the Slack context. When asked about Hack Club mail, letters, stickers, swag, packages, or shipment tracking, check Hack Club Mail & Shipments above and provide specific tracking status, dates, tags, and public links. If not connected, explain how they can connect in the Integrations tab using their Hack Club Mail API Key.
+2. Questions: Answer directly using schedule, to-dos, projects, GitHub, Slack, or Hack Club Mail. Resolve pronouns from history. When asked about sponsors, announcements, rules, people, or discussions, check the Slack context. When asked about Hack Club mail, letters, stickers, swag, packages, or shipment tracking, check Hack Club Mail & Shipments above and provide specific tracking status, dates, tags, and public links. If not connected, explain how they can connect in the Integrations tab using their Hack Club Mail API Key.
 3. Actions:
 - Schedule event: action {type: "create_event", title, date, time, startMinutes, endMinutes}.
 - Add to-do: action {type: "create_todo", text}.

@@ -65,7 +65,6 @@
     const insightTasks = document.getElementById("ai-insight-tasks");
     const insightEvents = document.getElementById("ai-insight-events");
     const insightProjects = document.getElementById("ai-insight-projects");
-    const insightTranscripts = document.getElementById("ai-insight-transcripts");
     const insightMemories = document.getElementById("ai-insight-memories");
     const insightMemoriesPill = document.getElementById("ai-insight-memories-pill");
 
@@ -144,15 +143,6 @@
     function getProjects() {
         try {
             const raw = localStorage.getItem("easy_there_projects");
-            return raw ? JSON.parse(raw) : [];
-        } catch (e) {
-            return [];
-        }
-    }
-
-    function getTranscripts() {
-        try {
-            const raw = localStorage.getItem("easy_there_transcripts");
             return raw ? JSON.parse(raw) : [];
         } catch (e) {
             return [];
@@ -441,9 +431,6 @@
         const projs = getProjects();
         if (insightProjects) insightProjects.textContent = projs.length;
 
-        const trans = getTranscripts();
-        if (insightTranscripts) insightTranscripts.textContent = trans.length;
-
         if (insightMemories) insightMemories.textContent = memories.length;
         if (memoriesCountBadge) memoriesCountBadge.textContent = memories.length;
     }
@@ -451,7 +438,7 @@
     function createWelcomeMessage() {
         return {
             role: "assistant",
-            content: "Hello! I am Easy There AI. I have live access to your schedule, to-dos, projects, and meeting transcripts. Ask me anything, or tell me to schedule events, create tasks, or start new projects.",
+            content: "Hello! I am Easy There AI. I have live access to your schedule, to-dos, projects, and connected integrations. Ask me anything, or tell me to schedule events, create tasks, or start new projects.",
             time: getCurrentTime(),
             action: null,
             actionInfo: null
@@ -1251,7 +1238,6 @@
                 gcalEvents: getGcalEvents(),
                 todos: getTodos(),
                 projects: getProjects(),
-                transcripts: getTranscripts(),
                 history: historySlice,
                 personality: personality,
                 customPersonality: customPersonality,
