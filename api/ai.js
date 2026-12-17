@@ -1,6 +1,3 @@
-const https = require('node:https');
-const dns = require('node:dns');
-
 module.exports = async function handler(req, res) {
     if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
@@ -30,10 +27,7 @@ module.exports = async function handler(req, res) {
         memories,
         file,
         webSearch,
-        githubData,
-        slackConnected,
-        slackData,
-        mailData
+        githubData
     } = req.body || {};
 
     if ((!prompt || typeof prompt !== 'string' || !prompt.trim()) && (!file || typeof file !== 'object')) {
@@ -99,52 +93,6 @@ module.exports = async function handler(req, res) {
         } catch (e) {}
 
         return results;
-    }
-
-    async function fetchTheseus(path, token) {
-        let ip = 'mail.hackclub.com';
-        try {
-            const addrs = await dns.promises.resolve4('mail.hackclub.com');
-            if (!addrs || !addrs[0] || addrs[0] === '0.0.0.0' || addrs[0].startsWith('127.')) {
-                ip = '104.18.28.137';
-            } else {
-                ip = addrs[0];
-            }
-        } catch (e) {
-            ip = '104.18.28.137';
-        }
-
-        return new Promise((resolve, reject) => {
-            const req = https.request({
-                host: ip,
-                port: 443,
-                path: path,
-                method: 'GET',
-                headers: {
-                    'Host': 'mail.hackclub.com',
-                    'Authorization': `Bearer ${token}`,
-                    'User-Agent': 'EasyThere/1.0',
-                    'Accept': 'application/json'
-                },
-                servername: 'mail.hackclub.com',
-                timeout: 3500
-            }, (res) => {
-                let raw = '';
-                res.on('data', chunk => raw += chunk);
-                res.on('end', () => {
-                    try {
-                        resolve({ status: res.statusCode, data: JSON.parse(raw) });
-                    } catch (err) {
-                        resolve({ status: res.statusCode, data: null });
-                    }
-                });
-            });
-            req.on('error', reject);
-            req.on('timeout', () => {
-                req.destroy(new Error('Request timeout'));
-            });
-            req.end();
-        });
     }
 
     function formatSchedule(todayStr, manual, gcal) {
@@ -252,97 +200,6 @@ module.exports = async function handler(req, res) {
     const githubText = formatGitHub(githubData);
     const webSearchText = formatWebResults(webSearchResults);
 
-    let slackInfo = 'Disconnected.';
-    if (slackData && slackData.token && slackData.channelId) {
-        let ch = slackData.channel ? slackData.channel : 'Slack';
-        let topic = slackData.topic || slackData.purpose || '';
-        let purpose = slackData.purpose || '';
-        let pinned = Array.isArray(slackData.pinnedMessages) ? slackData.pinnedMessages : [];
-        let messages = Array.isArray(slackData.recentMessages) ? slackData.recentMessages : [];
-
-        const cleanToken = slackData.token.trim();
-        const cleanChannel = slackData.channelId.trim();
-        try {
-            const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000));
-            const fetchPromise = Promise.all([
-                fetch(`https://slack.com/api/conversations.info?channel=${encodeURIComponent(cleanChannel)}`, {
-                    headers: { 'Authorization': `Bearer ${cleanToken}`, 'Content-Type': 'application/json' }
-                }).then(r => r.json()).catch(() => null),
-                fetch(`https://slack.com/api/conversations.history?channel=${encodeURIComponent(cleanChannel)}&limit=25`, {
-                    headers: { 'Authorization': `Bearer ${cleanToken}`, 'Content-Type': 'application/json' }
-                }).then(r => r.json()).catch(() => null),
-                fetch(`https://slack.com/api/pins.list?channel=${encodeURIComponent(cleanChannel)}`, {
-                    headers: { 'Authorization': `Bearer ${cleanToken}`, 'Content-Type': 'application/json' }
-                }).then(r => r.json()).catch(() => null)
-            ]);
-
-            const [liveInfo, liveHistory, livePins] = await Promise.race([fetchPromise, timeoutPromise]);
-            if (liveInfo && liveInfo.ok && liveInfo.channel) {
-                ch = liveInfo.channel.name ? `#${liveInfo.channel.name}` : ch;
-                if (liveInfo.channel.topic?.value) topic = liveInfo.channel.topic.value;
-                if (liveInfo.channel.purpose?.value) purpose = liveInfo.channel.purpose.value;
-            }
-            if (livePins && livePins.ok && Array.isArray(livePins.items)) {
-                const extractedPins = livePins.items
-                    .filter(it => it.type === 'message' && it.message && it.message.text)
-                    .map(it => it.message.text.slice(0, 800));
-                if (extractedPins.length > 0) pinned = extractedPins;
-            }
-            if (liveHistory && liveHistory.ok && Array.isArray(liveHistory.messages)) {
-                messages = liveHistory.messages.map(m => (m.text || '').slice(0, 500)).filter(Boolean);
-            }
-        } catch (liveErr) {}
-
-        const lines = [`Connected to ${ch}`];
-        if (topic) lines.push(`Topic: "${topic}"`);
-        if (purpose && purpose !== topic) lines.push(`Purpose: "${purpose}"`);
-        if (pinned.length > 0) {
-            lines.push(`Pinned Announcements/Details:\n${pinned.map((p, i) => `[Pin ${i + 1}]: ${p}`).join('\n')}`);
-        }
-        if (messages.length > 0) {
-            lines.push(`Recent Channel Messages:\n${messages.slice(0, 20).map(m => typeof m === 'string' ? m : `${m.user || 'User'}: ${m.text || ''}`).join('\n')}`);
-        }
-        slackInfo = lines.join('\n');
-    }
-
-    let mailInfo = 'Disconnected.';
-    if (mailData && mailData.token) {
-        let letters = Array.isArray(mailData.mail) ? mailData.mail : [];
-        let packages = Array.isArray(mailData.packages) ? mailData.packages : [];
-        const cleanMailToken = mailData.token.trim();
-
-        try {
-            const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500));
-            const mailFetchPromise = Promise.all([
-                fetchTheseus('/api/public/v1/mail', cleanMailToken).catch(() => null),
-                fetchTheseus('/api/public/v1/packages', cleanMailToken).catch(() => null)
-            ]);
-            const [liveMailRes, livePkgRes] = await Promise.race([mailFetchPromise, timeoutPromise]);
-            if (liveMailRes && liveMailRes.status === 200 && Array.isArray(liveMailRes.data?.mail)) {
-                letters = liveMailRes.data.mail;
-            }
-            if (livePkgRes && livePkgRes.status === 200 && Array.isArray(livePkgRes.data?.packages)) {
-                packages = livePkgRes.data.packages;
-            }
-        } catch (mailErr) {}
-
-        const allItems = [...letters, ...packages];
-        if (allItems.length === 0) {
-            mailInfo = 'Connected to Hack Club Mail (No letters or shipments found).';
-        } else {
-            const lines = [`Connected to Hack Club Mail (${allItems.length} active item${allItems.length > 1 ? 's' : ''}):`];
-            allItems.forEach(item => {
-                const title = item.title || item.id || 'Letter';
-                const status = (item.status || 'unknown').toUpperCase();
-                const tags = Array.isArray(item.tags) && item.tags.length > 0 ? ` [${item.tags.join(', ')}]` : '';
-                const date = (item.created_at || '').slice(0, 10);
-                const url = item.public_url ? ` (${item.public_url})` : '';
-                lines.push(`- [${status}] ${title}${tags}${date ? ` ordered/queued on ${date}` : ''}${url}`);
-            });
-            mailInfo = lines.join('\n');
-        }
-    }
-
     const systemPrompt = `You are Easy There AI, assistant embedded in user's personal planner.
 Tone: ${personalityInstruction}
 Context: Date: ${todayVal} (${currentDayOfWeek || ''}), Time: ${currentTime || ''}, Timezone: ${timezone || 'UTC'}, Page: ${currentPage || 'Planner'}${selectedDate ? `, SelectedDate: ${selectedDate}` : ''}
@@ -350,7 +207,6 @@ Context: Date: ${todayVal} (${currentDayOfWeek || ''}), Time: ${currentTime || '
 Domain Knowledge:
 - Hack Club: global nonprofit for high school coders founded by Zach Latta.
 - YSWS ("You Ship, We Ship"): ship real projects, get free hardware/grants. Programs: Blot (art/plotter robot), Sprig (JS tile console), OnBoard ($100 custom PCB), Boreal, Nest (Linux accounts), Arcade & High Seas (hours to prizes), Juice, Outernet, Hack Club Bank.
-- Hack Club Mail (Theseus): mail and warehouse shipment system (mail.hackclub.com) for sending letters, stickers, and physical rewards for YSWS programs.
 
 User State:
 - Memories: ${memoriesText}
@@ -358,25 +214,22 @@ User State:
 - To-Dos: ${todosText}
 - Projects: ${projectsText}
 - GitHub: ${githubText}
-- Slack: ${slackInfo}
-- Hack Club Mail & Shipments: ${mailInfo}
 ${webSearchText ? `\nLive Search Results:\n${webSearchText}\n` : ''}
 Rules:
 1. Output valid JSON only with "message" as the first key:
 {
   "message": "Direct, clear markdown response. Use LaTeX ($math$, $$math$$) and Mermaid (\`\`\`mermaid) when helpful.",
-  "action": null | {"type": "create_event", "title": "...", "date": "YYYY-MM-DD", "time": "HH:MM AM/PM - HH:MM AM/PM", "startMinutes": 0, "endMinutes": 60} | {"type": "create_todo", "text": "..."} | {"type": "create_project", "title": "...", "description": "..."} | {"type": "slack_message", "text": "..."},
+  "action": null | {"type": "create_event", "title": "...", "date": "YYYY-MM-DD", "time": "HH:MM AM/PM - HH:MM AM/PM", "startMinutes": 0, "endMinutes": 60} | {"type": "create_todo", "text": "..."} | {"type": "create_project", "title": "...", "description": "..."},
   "chatTitle": "Concise 2-5 word topic title",
   "newMemory": null | "fact to store",
   "forgetMemory": null | "phrase to remove",
   "webSearchUsed": boolean
 }
-2. Questions: Answer directly using schedule, to-dos, projects, GitHub, Slack, or Hack Club Mail. Resolve pronouns from history. When asked about sponsors, announcements, rules, people, or discussions, check the Slack context. When asked about Hack Club mail, letters, stickers, swag, packages, or shipment tracking, check Hack Club Mail & Shipments above and provide specific tracking status, dates, tags, and public links. If not connected, explain how they can connect in the Integrations tab using their Hack Club Mail API Key.
+2. Questions: Answer directly using schedule, to-dos, projects, or GitHub. Resolve pronouns from history.
 3. Actions:
 - Schedule event: action {type: "create_event", title, date, time, startMinutes, endMinutes}.
 - Add to-do: action {type: "create_todo", text}.
 - Add project: action {type: "create_project", title, description}.
-- Slack: action {type: "slack_message", text} if connected, else prompt to connect in Integrations tab. When user asks what the Slack channel is about or what channel you post to, state the channel name, topic, and purpose directly from the Slack context above or saved memories. If not connected, explain how they can connect in the Integrations tab using their Slack Bot User Token; when the user tells you in chat, store it in newMemory (e.g. "Slack channel is #name: used for X") so you permanently remember it.
 4. Memory: Auto-extract important user facts/preferences into newMemory, or when explicitly commanded ("remember ..."). If asked to forget, set forgetMemory.
 5. Markdown: Use bold, lists, tables, LaTeX math, and Mermaid flowcharts. If live web search used, cite sources with Markdown links and set webSearchUsed: true.`;
 

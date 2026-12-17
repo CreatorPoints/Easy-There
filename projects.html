@@ -7,12 +7,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
-    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-    <script src="firebase-app.js"></script>
+    <script src="/firebase-app.js"></script>
 </head>
 <body>
     <div class="app-layout">
@@ -46,66 +46,69 @@
                 <div class="auth-topbar-slot"></div>
             </header>
             <main class="container projects-container">
-                <div class="projects-header-row">
-                    <div>
-                        <h1>Projects</h1>
-                        <p class="subtitle">Organize initiatives, track milestones, and manage project tasks.</p>
+                <div id="projects-overview-view">
+                    <div class="projects-header-row">
+                        <div>
+                            <h1>Projects</h1>
+                            <p class="subtitle">Organize initiatives, track milestones, and manage project tasks.</p>
+                        </div>
+                        <button type="button" class="primary-btn" id="new-project-toggle-btn">+ New Project</button>
                     </div>
-                    <button type="button" class="primary-btn" id="new-project-toggle-btn">+ New Project</button>
-                </div>
-                <hr>
-                <div class="project-form-card hidden" id="new-project-card">
-                    <div class="project-form-title">Create a New Project</div>
-                    <form id="create-project-form">
-                        <div class="form-group">
-                            <label class="form-label" for="project-title-input">Project Title</label>
-                            <input type="text" id="project-title-input" class="text-input" required autocomplete="off">
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label" for="project-desc-input">Description / Scope (Optional)</label>
-                            <textarea id="project-desc-input" class="text-input text-area" rows="2"></textarea>
-                        </div>
-                        <div class="form-row">
-                            <div class="form-group form-group-half">
-                                <label class="form-label" for="project-date-input">Target Completion Date (Optional)</label>
-                                <input type="date" id="project-date-input" class="text-input date-input">
+                    <hr>
+                    <div class="project-form-card hidden" id="new-project-card">
+                        <div class="project-form-title">Create a New Project</div>
+                        <form id="create-project-form">
+                            <div class="form-group">
+                                <label class="form-label" for="project-title-input">Project Title</label>
+                                <input type="text" id="project-title-input" class="text-input" required autocomplete="off">
                             </div>
-                            <div class="form-group form-group-half">
-                                <label class="form-label">Color Accent</label>
-                                <div class="project-color-picker" id="project-color-picker">
-                                    <label class="color-option">
-                                        <input type="radio" name="project-color" value="default" checked>
-                                        <span class="color-pip pip-default"></span>
-                                    </label>
-                                    <label class="color-option">
-                                        <input type="radio" name="project-color" value="blue">
-                                        <span class="color-pip pip-blue"></span>
-                                    </label>
-                                    <label class="color-option">
-                                        <input type="radio" name="project-color" value="green">
-                                        <span class="color-pip pip-green"></span>
-                                    </label>
-                                    <label class="color-option">
-                                        <input type="radio" name="project-color" value="purple">
-                                        <span class="color-pip pip-purple"></span>
-                                    </label>
-                                    <label class="color-option">
-                                        <input type="radio" name="project-color" value="coral">
-                                        <span class="color-pip pip-coral"></span>
-                                    </label>
+                            <div class="form-group">
+                                <label class="form-label" for="project-desc-input">Description / Scope (Optional)</label>
+                                <textarea id="project-desc-input" class="text-input text-area" rows="2"></textarea>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group form-group-half">
+                                    <label class="form-label" for="project-date-input">Target Completion Date (Optional)</label>
+                                    <input type="date" id="project-date-input" class="text-input date-input">
+                                </div>
+                                <div class="form-group form-group-half">
+                                    <label class="form-label">Color Accent</label>
+                                    <div class="project-color-picker" id="project-color-picker">
+                                        <label class="color-option">
+                                            <input type="radio" name="project-color" value="default" checked>
+                                            <span class="color-pip pip-default"></span>
+                                        </label>
+                                        <label class="color-option">
+                                            <input type="radio" name="project-color" value="blue">
+                                            <span class="color-pip pip-blue"></span>
+                                        </label>
+                                        <label class="color-option">
+                                            <input type="radio" name="project-color" value="green">
+                                            <span class="color-pip pip-green"></span>
+                                        </label>
+                                        <label class="color-option">
+                                            <input type="radio" name="project-color" value="purple">
+                                            <span class="color-pip pip-purple"></span>
+                                        </label>
+                                        <label class="color-option">
+                                            <input type="radio" name="project-color" value="coral">
+                                            <span class="color-pip pip-coral"></span>
+                                        </label>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
-                        <div class="form-actions-row">
-                            <button type="submit" class="primary-btn">Create Project</button>
-                            <button type="button" class="secondary-btn" id="cancel-project-btn">Cancel</button>
-                        </div>
-                    </form>
+                            <div class="form-actions-row">
+                                <button type="submit" class="primary-btn">Create Project</button>
+                                <button type="button" class="secondary-btn" id="cancel-project-btn">Cancel</button>
+                            </div>
+                        </form>
+                    </div>
+                    <div class="projects-meta-bar">
+                        <span class="projects-meta-count"><span id="projects-count">0</span> Active Projects</span>
+                    </div>
+                    <div class="projects-list" id="projects-list"></div>
                 </div>
-                <div class="projects-meta-bar">
-                    <span class="projects-meta-count"><span id="projects-count">0</span> Active Projects</span>
-                </div>
-                <div class="projects-list" id="projects-list"></div>
+                <div id="project-detail-view" class="hidden"></div>
             </main>
             <div class="ai-island-container" id="ai-island">
                 <div class="ai-island-card hidden" id="ai-island-card">
@@ -143,8 +146,8 @@
             </div>
         </div>
     </div>
-    <script src="projects.js"></script>
-    <script src="sidebar.js"></script>
-    <script src="ai-island.js"></script>
+    <script src="/projects.js"></script>
+    <script src="/sidebar.js"></script>
+    <script src="/ai-island.js"></script>
 </body>
 </html>

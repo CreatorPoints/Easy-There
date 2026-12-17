@@ -1,5 +1,7 @@
 (function() {
     const STORAGE_KEY = "easy_there_projects";
+    const overviewViewEl = document.getElementById("projects-overview-view");
+    const detailViewEl = document.getElementById("project-detail-view");
     const projectsListEl = document.getElementById("projects-list");
     const projectsCountEl = document.getElementById("projects-count");
     const newProjectBtn = document.getElementById("new-project-toggle-btn");
@@ -20,6 +22,59 @@
             .replace(/>/g, "&gt;")
             .replace(/"/g, "&quot;")
             .replace(/'/g, "&#039;");
+    }
+
+    function slugifyProjectName(title) {
+        return String(title || "")
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, "-")
+            .replace(/[^a-z0-9-_]/g, "")
+            .replace(/-+/g, "-")
+            .replace(/^-|-$/g, "") || "project";
+    }
+
+    function getProjectSlug(project) {
+        if (project && project.slug) return project.slug;
+        return slugifyProjectName(project ? project.title : "");
+    }
+
+    function createUniqueSlug(title, existingProjects) {
+        const base = slugifyProjectName(title);
+        const taken = new Set((existingProjects || []).map(function(p) {
+            return getProjectSlug(p);
+        }));
+        if (!taken.has(base)) return base;
+        let index = 2;
+        while (taken.has(`${base}-${index}`)) {
+            index += 1;
+        }
+        return `${base}-${index}`;
+    }
+
+    function getCurrentRouteSlug() {
+        const path = window.location.pathname || "";
+        const match = path.match(/^\/projects\/([^/]+)\/?$/i);
+        if (!match) return null;
+        try {
+            return decodeURIComponent(match[1]).toLowerCase();
+        } catch (e) {
+            return match[1].toLowerCase();
+        }
+    }
+
+    function navigateTo(url) {
+        if (window.location.pathname === url) return;
+        window.history.pushState({}, "", url);
+        render();
+    }
+
+    function bindSpaLink(anchor, url) {
+        anchor.addEventListener("click", function(e) {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            navigateTo(url);
+        });
     }
 
     function loadProjects() {
@@ -64,76 +119,47 @@
         return dateStr;
     }
 
-    function createProjectCardElement(project) {
-        const card = document.createElement("div");
-        card.className = `project-card color-${project.color || 'default'}`;
-        card.dataset.id = project.id;
+    function createDueBadgeElement(dueDate) {
+        const dueBadge = document.createElement("span");
+        dueBadge.className = "project-due-badge";
+        dueBadge.innerHTML = `
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <span>${escapeHtml(formatDisplayDate(dueDate))}</span>
+        `;
+        return dueBadge;
+    }
 
+    function updateProgressUI(container, project) {
         const tasks = Array.isArray(project.tasks) ? project.tasks : [];
         const totalTasks = tasks.length;
         const completedTasks = tasks.filter(function(t) { return Boolean(t.completed); }).length;
         const percent = totalTasks === 0 ? 0 : Math.round((completedTasks / totalTasks) * 100);
 
-        const header = document.createElement("div");
-        header.className = "project-card-header";
+        const label = container.querySelector(".project-progress-label");
+        const percentEl = container.querySelector(".project-progress-percent");
+        const fill = container.querySelector(".project-progress-fill");
 
-        const titleGroup = document.createElement("div");
-        titleGroup.className = "project-title-group";
-
-        const pip = document.createElement("span");
-        pip.className = `project-badge-pip pip-${project.color || 'default'}`;
-
-        const title = document.createElement("h3");
-        title.className = "project-card-title";
-        title.textContent = project.title;
-
-        titleGroup.appendChild(pip);
-        titleGroup.appendChild(title);
-
-        if (project.dueDate) {
-            const dueBadge = document.createElement("span");
-            dueBadge.className = "project-due-badge";
-            dueBadge.innerHTML = `
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-                    <line x1="16" y1="2" x2="16" y2="6"></line>
-                    <line x1="8" y1="2" x2="8" y2="6"></line>
-                    <line x1="3" y1="10" x2="21" y2="10"></line>
-                </svg>
-                <span>${escapeHtml(formatDisplayDate(project.dueDate))}</span>
-            `;
-            titleGroup.appendChild(dueBadge);
+        if (label) {
+            label.textContent = totalTasks === 0 ? "No tasks added yet" : `${completedTasks} of ${totalTasks} completed`;
         }
-
-        const deleteProjectBtn = document.createElement("button");
-        deleteProjectBtn.type = "button";
-        deleteProjectBtn.className = "project-delete-btn";
-        deleteProjectBtn.setAttribute("aria-label", "Delete project");
-        deleteProjectBtn.innerHTML = `
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-        `;
-
-        deleteProjectBtn.addEventListener("click", function() {
-            projects = projects.filter(function(p) {
-                return p.id !== project.id;
-            });
-            saveProjects();
-            renderProjects();
-        });
-
-        header.appendChild(titleGroup);
-        header.appendChild(deleteProjectBtn);
-        card.appendChild(header);
-
-        if (project.description && project.description.trim()) {
-            const desc = document.createElement("div");
-            desc.className = "project-card-description";
-            desc.textContent = project.description.trim();
-            card.appendChild(desc);
+        if (percentEl) {
+            percentEl.textContent = totalTasks === 0 ? "0%" : `${percent}%`;
         }
+        if (fill) {
+            fill.style.width = `${percent}%`;
+        }
+    }
+
+    function buildProgressSection(project) {
+        const tasks = Array.isArray(project.tasks) ? project.tasks : [];
+        const totalTasks = tasks.length;
+        const completedTasks = tasks.filter(function(t) { return Boolean(t.completed); }).length;
+        const percent = totalTasks === 0 ? 0 : Math.round((completedTasks / totalTasks) * 100);
 
         const progressSection = document.createElement("div");
         progressSection.className = "project-progress-section";
@@ -162,8 +188,11 @@
         progressBar.appendChild(progressFill);
         progressSection.appendChild(progressMeta);
         progressSection.appendChild(progressBar);
-        card.appendChild(progressSection);
+        return progressSection;
+    }
 
+    function buildTasksSection(project, container) {
+        const tasks = Array.isArray(project.tasks) ? project.tasks : [];
         const tasksContainer = document.createElement("div");
         tasksContainer.className = "project-tasks-container";
 
@@ -205,7 +234,7 @@
                     taskItem.classList.remove("completed");
                 }
                 saveProjects();
-                updateCardProgress(card, project);
+                updateProgressUI(container, project);
             });
 
             deleteTaskBtn.addEventListener("click", function() {
@@ -214,7 +243,7 @@
                 });
                 saveProjects();
                 taskItem.remove();
-                updateCardProgress(card, project);
+                updateProgressUI(container, project);
             });
 
             taskItem.appendChild(checkbox);
@@ -233,6 +262,7 @@
         taskInput.className = "project-task-input";
         taskInput.required = true;
         taskInput.autocomplete = "off";
+        taskInput.setAttribute("aria-label", "New task");
 
         const taskSubmitBtn = document.createElement("button");
         taskSubmitBtn.type = "submit";
@@ -260,37 +290,101 @@
             project.tasks.push(newTask);
             saveProjects();
             taskInput.value = "";
-            renderProjects();
+            render();
         });
 
         tasksContainer.appendChild(taskForm);
-        card.appendChild(tasksContainer);
+        return tasksContainer;
+    }
+
+    function createProjectCardElement(project) {
+        const card = document.createElement("div");
+        card.className = `project-card color-${project.color || 'default'}`;
+        card.dataset.id = project.id;
+
+        const slug = getProjectSlug(project);
+        const projectUrl = `/projects/${encodeURIComponent(slug)}`;
+
+        const header = document.createElement("div");
+        header.className = "project-card-header";
+
+        const titleGroup = document.createElement("div");
+        titleGroup.className = "project-title-group";
+
+        const pip = document.createElement("span");
+        pip.className = `project-badge-pip pip-${project.color || 'default'}`;
+
+        const titleLink = document.createElement("a");
+        titleLink.href = projectUrl;
+        titleLink.className = "project-card-link";
+        const title = document.createElement("h3");
+        title.className = "project-card-title";
+        title.textContent = project.title;
+        titleLink.appendChild(title);
+        bindSpaLink(titleLink, projectUrl);
+
+        titleGroup.appendChild(pip);
+        titleGroup.appendChild(titleLink);
+
+        if (project.dueDate) {
+            titleGroup.appendChild(createDueBadgeElement(project.dueDate));
+        }
+
+        const headerActions = document.createElement("div");
+        headerActions.className = "project-card-actions";
+
+        const openLink = document.createElement("a");
+        openLink.href = projectUrl;
+        openLink.className = "project-open-link";
+        openLink.textContent = "Open";
+        bindSpaLink(openLink, projectUrl);
+
+        const deleteProjectBtn = document.createElement("button");
+        deleteProjectBtn.type = "button";
+        deleteProjectBtn.className = "project-delete-btn";
+        deleteProjectBtn.setAttribute("aria-label", "Delete project");
+        deleteProjectBtn.innerHTML = `
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+        `;
+
+        deleteProjectBtn.addEventListener("click", function() {
+            projects = projects.filter(function(p) {
+                return p.id !== project.id;
+            });
+            saveProjects();
+            render();
+        });
+
+        headerActions.appendChild(openLink);
+        headerActions.appendChild(deleteProjectBtn);
+        header.appendChild(titleGroup);
+        header.appendChild(headerActions);
+        card.appendChild(header);
+
+        if (project.description && project.description.trim()) {
+            const desc = document.createElement("div");
+            desc.className = "project-card-description";
+            desc.textContent = project.description.trim();
+            card.appendChild(desc);
+        }
+
+        card.appendChild(buildProgressSection(project));
+        card.appendChild(buildTasksSection(project, card));
 
         return card;
     }
 
-    function updateCardProgress(card, project) {
-        const tasks = Array.isArray(project.tasks) ? project.tasks : [];
-        const totalTasks = tasks.length;
-        const completedTasks = tasks.filter(function(t) { return Boolean(t.completed); }).length;
-        const percent = totalTasks === 0 ? 0 : Math.round((completedTasks / totalTasks) * 100);
-
-        const label = card.querySelector(".project-progress-label");
-        const percentEl = card.querySelector(".project-progress-percent");
-        const fill = card.querySelector(".project-progress-fill");
-
-        if (label) {
-            label.textContent = totalTasks === 0 ? "No tasks added yet" : `${completedTasks} of ${totalTasks} completed`;
+    function renderOverview() {
+        document.title = "Easy There - Projects";
+        if (overviewViewEl) overviewViewEl.classList.remove("hidden");
+        if (detailViewEl) {
+            detailViewEl.classList.add("hidden");
+            detailViewEl.innerHTML = "";
         }
-        if (percentEl) {
-            percentEl.textContent = totalTasks === 0 ? "0%" : `${percent}%`;
-        }
-        if (fill) {
-            fill.style.width = `${percent}%`;
-        }
-    }
 
-    function renderProjects() {
         if (!projectsListEl) return;
         if (projectsCountEl) {
             projectsCountEl.textContent = projects.length;
@@ -316,6 +410,110 @@
         projects.forEach(function(project) {
             projectsListEl.appendChild(createProjectCardElement(project));
         });
+    }
+
+    function renderProjectDetail(slug) {
+        if (overviewViewEl) overviewViewEl.classList.add("hidden");
+        if (!detailViewEl) return;
+        detailViewEl.classList.remove("hidden");
+        detailViewEl.innerHTML = "";
+
+        const project = projects.find(function(p) {
+            return getProjectSlug(p) === slug;
+        });
+
+        const topBar = document.createElement("div");
+        topBar.className = "project-detail-topbar";
+
+        const backLink = document.createElement("a");
+        backLink.href = "/projects";
+        backLink.className = "project-back-link";
+        backLink.innerHTML = `
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>All Projects</span>
+        `;
+        bindSpaLink(backLink, "/projects");
+        topBar.appendChild(backLink);
+
+        if (!project) {
+            document.title = "Project Not Found - Easy There";
+            detailViewEl.appendChild(topBar);
+            const notFound = document.createElement("div");
+            notFound.className = "projects-empty";
+            notFound.innerHTML = `
+                <div class="projects-empty-title">Project not found</div>
+                <div class="projects-empty-subtitle">No project exists at /projects/${escapeHtml(slug)}.</div>
+            `;
+            detailViewEl.appendChild(notFound);
+            return;
+        }
+
+        document.title = `${project.title} - Easy There`;
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "secondary-btn small-btn";
+        deleteBtn.textContent = "Delete Project";
+        deleteBtn.addEventListener("click", function() {
+            projects = projects.filter(function(p) {
+                return p.id !== project.id;
+            });
+            saveProjects();
+            navigateTo("/projects");
+        });
+        topBar.appendChild(deleteBtn);
+        detailViewEl.appendChild(topBar);
+
+        const detailCard = document.createElement("div");
+        detailCard.className = `project-detail-card color-${project.color || 'default'}`;
+
+        const header = document.createElement("div");
+        header.className = "project-detail-header";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "project-title-group";
+
+        const pip = document.createElement("span");
+        pip.className = `project-badge-pip pip-${project.color || 'default'}`;
+
+        const titleEl = document.createElement("h1");
+        titleEl.className = "project-detail-title";
+        titleEl.textContent = project.title;
+
+        titleRow.appendChild(pip);
+        titleRow.appendChild(titleEl);
+
+        if (project.dueDate) {
+            titleRow.appendChild(createDueBadgeElement(project.dueDate));
+        }
+
+        header.appendChild(titleRow);
+        detailCard.appendChild(header);
+
+        if (project.description && project.description.trim()) {
+            const desc = document.createElement("p");
+            desc.className = "project-detail-description";
+            desc.textContent = project.description.trim();
+            detailCard.appendChild(desc);
+        }
+
+        detailCard.appendChild(document.createElement("hr"));
+        detailCard.appendChild(buildProgressSection(project));
+        detailCard.appendChild(buildTasksSection(project, detailCard));
+
+        detailViewEl.appendChild(detailCard);
+    }
+
+    function render() {
+        const routeSlug = getCurrentRouteSlug();
+        if (routeSlug) {
+            renderProjectDetail(routeSlug);
+        } else {
+            renderOverview();
+        }
     }
 
     if (newProjectBtn && newProjectCard) {
@@ -344,9 +542,11 @@
             const desc = descInput ? descInput.value.trim() : "";
             const dueDate = dateInput ? dateInput.value : "";
             const color = getSelectedColor();
+            const slug = createUniqueSlug(title, projects);
 
             const newProject = {
                 id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                slug: slug,
                 title: title,
                 description: desc,
                 dueDate: dueDate,
@@ -360,9 +560,11 @@
             createProjectForm.reset();
             setSelectedColor("default");
             if (newProjectCard) newProjectCard.classList.add("hidden");
-            renderProjects();
+            render();
         });
     }
+
+    window.addEventListener("popstate", render);
 
     if (window.EasyThereFirebase) {
         window.EasyThereFirebase.onUserChanged(async function(user) {
@@ -373,7 +575,7 @@
                     try {
                         localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
                     } catch (e) {}
-                    renderProjects();
+                    render();
                 } else if (projects.length > 0) {
                     window.EasyThereFirebase.syncProjectsToCloud(projects);
                 }
@@ -384,10 +586,11 @@
     window.EasyThereProjects = {
         reload: function() {
             projects = loadProjects();
-            renderProjects();
+            render();
         },
-        getProjects: loadProjects
+        getProjects: loadProjects,
+        getProjectSlug: getProjectSlug
     };
 
-    renderProjects();
+    render();
 })();

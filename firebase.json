@@ -2,6 +2,9 @@
   "hosting": {
     "public": ".",
     "cleanUrls": true,
+    "rewrites": [
+      { "source": "/projects/**", "destination": "/projects.html" }
+    ],
     "ignore": [
       "firebase.json",
       ".firebaserc",

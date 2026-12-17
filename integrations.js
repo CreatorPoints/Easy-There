@@ -107,23 +107,6 @@ const ghStatusBadge = document.getElementById("github-status-badge");
 const ghFeedback = document.getElementById("github-feedback");
 const ghPreview = document.getElementById("github-repos-preview");
 
-const slackTokenForm = document.getElementById("slack-token-form");
-const slackTokenInput = document.getElementById("slack-token-input");
-const slackChannelIdInput = document.getElementById("slack-channel-id-input");
-const slackTokenSubmitBtn = document.getElementById("slack-token-submit-btn");
-const slackTokenDisconnectBtn = document.getElementById("slack-token-disconnect-btn");
-const slackStatusBadge = document.getElementById("slack-status-badge");
-const slackFeedback = document.getElementById("slack-feedback");
-const slackChannelDetails = document.getElementById("slack-channel-details");
-
-const mailTokenForm = document.getElementById("mail-token-form");
-const mailTokenInput = document.getElementById("mail-token-input");
-const mailTokenSubmitBtn = document.getElementById("mail-token-submit-btn");
-const mailTokenDisconnectBtn = document.getElementById("mail-token-disconnect-btn");
-const mailStatusBadge = document.getElementById("mail-status-badge");
-const mailFeedback = document.getElementById("mail-feedback");
-const mailPreview = document.getElementById("mail-details-preview");
-
 function getStoredGitHubData() {
     try {
         const raw = localStorage.getItem("easy_there_github_data");
@@ -131,25 +114,6 @@ function getStoredGitHubData() {
     } catch (e) {
         return null;
     }
-}
-
-function getStoredSlackData() {
-    try {
-        const raw = localStorage.getItem("easy_there_slack_data");
-        if (raw) return JSON.parse(raw);
-    } catch (e) {}
-    return null;
-}
-
-function getStoredMailData() {
-    if (localStorage.getItem("easy_there_mail_disconnected") === "true") {
-        return null;
-    }
-    try {
-        const raw = localStorage.getItem("easy_there_mail_data");
-        if (raw) return JSON.parse(raw);
-    } catch (e) {}
-    return null;
 }
 
 function updateGitHubUI() {
@@ -191,51 +155,6 @@ function updateGitHubUI() {
     }
 }
 
-function updateSlackUI() {
-    if (!slackStatusBadge) return;
-    const data = getStoredSlackData();
-    if (data && data.token) {
-        slackStatusBadge.textContent = data.channel ? data.channel : "Connected";
-        slackStatusBadge.className = "status-badge connected";
-        if (slackTokenInput) slackTokenInput.value = data.token;
-        if (slackChannelIdInput) slackChannelIdInput.value = data.channelId || "";
-        if (slackTokenDisconnectBtn) slackTokenDisconnectBtn.classList.remove("hidden");
-
-        if (slackFeedback) {
-            slackFeedback.textContent = `Connected to ${data.channel || 'Slack'} via Bot API. Live topic and messages enabled.`;
-            slackFeedback.style.color = "#4ade80";
-        }
-
-        if (slackChannelDetails) {
-            slackChannelDetails.classList.remove("hidden");
-            const topicText = data.topic ? `<div class="slack-channel-topic">Topic: ${data.topic}</div>` : "";
-            const purposeText = data.purpose ? `<div class="slack-channel-purpose">Purpose: ${data.purpose}</div>` : "";
-            const pinsCount = Array.isArray(data.pinnedMessages) && data.pinnedMessages.length > 0 ? ` • ${data.pinnedMessages.length} pinned` : "";
-            const msgsCount = Array.isArray(data.recentMessages) && data.recentMessages.length > 0 ? ` • ${data.recentMessages.length} messages loaded` : "";
-            const membersText = data.numMembers ? `<span class="slack-channel-meta">${data.numMembers} members${pinsCount}${msgsCount}</span>` : `<span class="slack-channel-meta">Bot API${pinsCount}${msgsCount}</span>`;
-            slackChannelDetails.innerHTML = `
-                <div class="slack-channel-top">
-                    <span class="slack-channel-name">${data.channel || 'Slack Channel'}</span>
-                    ${membersText}
-                </div>
-                ${topicText}
-                ${purposeText}
-            `;
-        }
-    } else {
-        slackStatusBadge.textContent = "Disconnected";
-        slackStatusBadge.className = "status-badge disconnected";
-        if (slackTokenInput) slackTokenInput.value = "";
-        if (slackChannelIdInput) slackChannelIdInput.value = "";
-        if (slackTokenDisconnectBtn) slackTokenDisconnectBtn.classList.add("hidden");
-        if (slackFeedback) slackFeedback.textContent = "";
-        if (slackChannelDetails) {
-            slackChannelDetails.classList.add("hidden");
-            slackChannelDetails.innerHTML = "";
-        }
-    }
-}
-
 async function connectGitHub(username) {
     const cleanUser = username.trim().replace(/^@/, "");
     if (!cleanUser) return;
@@ -266,9 +185,7 @@ async function connectGitHub(username) {
         localStorage.setItem("easy_there_github_data", JSON.stringify(ghData));
         if (window.EasyThereFirebase && window.EasyThereFirebase.syncIntegrationsToCloud) {
             window.EasyThereFirebase.syncIntegrationsToCloud({
-                github: ghData,
-                slackData: getStoredSlackData(),
-                mailData: getStoredMailData()
+                github: ghData
             });
         }
         updateGitHubUI();
@@ -284,225 +201,10 @@ function disconnectGitHub() {
     localStorage.removeItem("easy_there_github_data");
     if (window.EasyThereFirebase && window.EasyThereFirebase.syncIntegrationsToCloud) {
         window.EasyThereFirebase.syncIntegrationsToCloud({
-            github: null,
-            slackData: getStoredSlackData(),
-            mailData: getStoredMailData()
+            github: null
         });
     }
     updateGitHubUI();
-}
-
-async function connectSlackBot(token, channelId) {
-    const cleanToken = (token || "").trim();
-    const cleanChannel = (channelId || "").trim();
-
-    if (!cleanToken.startsWith("xoxb-")) {
-        if (slackFeedback) {
-            slackFeedback.textContent = "Invalid Bot Token. A Slack Bot User Token starts with xoxb-";
-            slackFeedback.style.color = "#f87171";
-        }
-        return;
-    }
-
-    if (!cleanChannel) {
-        if (slackFeedback) {
-            slackFeedback.textContent = "Please enter a Channel ID (e.g. C0123456789).";
-            slackFeedback.style.color = "#f87171";
-        }
-        return;
-    }
-
-    if (slackFeedback) {
-        slackFeedback.textContent = "Connecting to Slack API and fetching live channel details...";
-        slackFeedback.style.color = "#888888";
-    }
-
-    try {
-        const res = await fetch("/api/slack", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                action: "fetch_channel",
-                token: cleanToken,
-                channelId: cleanChannel
-            })
-        });
-
-        const data = await res.json();
-        if (!res.ok || data.error) {
-            throw new Error(data.error || "Failed to fetch channel from Slack");
-        }
-
-        const ch = data.channel || {};
-        const chName = ch.name ? `#${ch.name}` : cleanChannel;
-        const slackData = {
-            mode: "token",
-            token: cleanToken,
-            channelId: ch.id || cleanChannel,
-            channel: chName,
-            topic: ch.topic || "",
-            purpose: ch.purpose || "",
-            numMembers: ch.num_members || 0,
-            pinnedMessages: data.pinnedMessages || [],
-            recentMessages: data.recentMessages || [],
-            connectedAt: new Date().toISOString()
-        };
-
-        localStorage.setItem("easy_there_slack_data", JSON.stringify(slackData));
-
-        if (window.EasyThereFirebase && window.EasyThereFirebase.syncIntegrationsToCloud) {
-            window.EasyThereFirebase.syncIntegrationsToCloud({
-                github: getStoredGitHubData(),
-                slackData: slackData,
-                mailData: getStoredMailData()
-            });
-        }
-
-        updateSlackUI();
-    } catch (err) {
-        if (slackFeedback) {
-            slackFeedback.textContent = err.message || "Failed to connect to Slack API";
-            slackFeedback.style.color = "#f87171";
-        }
-    }
-}
-
-function disconnectSlack() {
-    localStorage.removeItem("easy_there_slack_webhook");
-    localStorage.removeItem("easy_there_slack_data");
-    if (window.EasyThereFirebase && window.EasyThereFirebase.syncIntegrationsToCloud) {
-        window.EasyThereFirebase.syncIntegrationsToCloud({
-            github: getStoredGitHubData(),
-            slackData: null,
-            mailData: getStoredMailData()
-        });
-    }
-    updateSlackUI();
-}
-
-function updateMailUI() {
-    if (!mailStatusBadge) return;
-    const data = getStoredMailData();
-    if (data && data.token) {
-        const items = [...(Array.isArray(data.mail) ? data.mail : []), ...(Array.isArray(data.packages) ? data.packages : [])];
-        mailStatusBadge.textContent = items.length > 0 ? `${items.length} items` : "Connected";
-        mailStatusBadge.className = "status-badge connected";
-        if (mailTokenInput) mailTokenInput.value = data.token;
-        if (mailTokenDisconnectBtn) mailTokenDisconnectBtn.classList.remove("hidden");
-        if (mailTokenSubmitBtn) mailTokenSubmitBtn.textContent = "Refresh Mail";
-
-        if (mailFeedback) {
-            mailFeedback.textContent = `Connected to Hack Club Mail (${data.userId || 'User'}). Loaded ${items.length} shipments and letters.`;
-            mailFeedback.style.color = "#4ade80";
-        }
-
-        if (mailPreview && items.length > 0) {
-            mailPreview.classList.remove("hidden");
-            mailPreview.innerHTML = items.map(function(item) {
-                const title = item.title || item.id || "Letter";
-                const status = (item.status || "unknown").toLowerCase();
-                const tags = Array.isArray(item.tags) ? item.tags : [];
-                const tagsHtml = tags.map(function(t) {
-                    return `<span class="mail-tag-badge">${t}</span>`;
-                }).join("");
-                const date = (item.created_at || "").slice(0, 10);
-                const url = item.public_url || "#";
-                return `
-                    <a href="${url}" target="_blank" rel="noopener noreferrer" class="mail-item-chip">
-                        <div class="mail-item-top">
-                            <span class="mail-item-title">${title}</span>
-                            <span class="mail-item-status status-${status}">${status}</span>
-                        </div>
-                        <div class="mail-item-bottom">
-                            <div class="mail-item-tags">${tagsHtml}</div>
-                            <span class="mail-item-date">${date}</span>
-                        </div>
-                    </a>
-                `;
-            }).join("");
-        }
-    } else {
-        mailStatusBadge.textContent = "Disconnected";
-        mailStatusBadge.className = "status-badge disconnected";
-        if (mailTokenInput) mailTokenInput.value = "th_apk_live_3cN2XKOQW1PVXnF8r0FVyFaRUGn4dK10w4rq";
-        if (mailTokenDisconnectBtn) mailTokenDisconnectBtn.classList.add("hidden");
-        if (mailTokenSubmitBtn) mailTokenSubmitBtn.textContent = "Connect & Fetch Mail";
-        if (mailFeedback) {
-            mailFeedback.textContent = "";
-        }
-        if (mailPreview) {
-            mailPreview.classList.add("hidden");
-            mailPreview.innerHTML = "";
-        }
-    }
-}
-
-async function connectMail(token) {
-    const cleanToken = (token || "").trim();
-    if (!cleanToken) {
-        if (mailFeedback) {
-            mailFeedback.textContent = "Please enter your Hack Club Mail API Key.";
-            mailFeedback.style.color = "#f87171";
-        }
-        return;
-    }
-
-    if (mailFeedback) {
-        mailFeedback.textContent = "Connecting to Hack Club Mail...";
-        mailFeedback.style.color = "#888888";
-    }
-
-    try {
-        const res = await fetch("/api/mail", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token: cleanToken })
-        });
-
-        const data = await res.json();
-        if (!res.ok || data.error) {
-            throw new Error(data.error || "Failed to connect to Hack Club Mail");
-        }
-
-        const mailData = {
-            token: cleanToken,
-            userId: data.user ? data.user.id : null,
-            mail: data.mail || [],
-            packages: data.packages || [],
-            connectedAt: new Date().toISOString()
-        };
-
-        localStorage.removeItem("easy_there_mail_disconnected");
-        localStorage.setItem("easy_there_mail_data", JSON.stringify(mailData));
-
-        if (window.EasyThereFirebase && window.EasyThereFirebase.syncIntegrationsToCloud) {
-            window.EasyThereFirebase.syncIntegrationsToCloud({
-                github: getStoredGitHubData(),
-                slackData: getStoredSlackData(),
-                mailData: mailData
-            });
-        }
-
-        updateMailUI();
-    } catch (err) {
-        if (mailFeedback) {
-            mailFeedback.textContent = err.message || "Failed to connect to Hack Club Mail";
-            mailFeedback.style.color = "#f87171";
-        }
-    }
-}
-
-function disconnectMail() {
-    localStorage.setItem("easy_there_mail_disconnected", "true");
-    localStorage.removeItem("easy_there_mail_data");
-    if (window.EasyThereFirebase && window.EasyThereFirebase.syncIntegrationsToCloud) {
-        window.EasyThereFirebase.syncIntegrationsToCloud({
-            github: getStoredGitHubData(),
-            slackData: getStoredSlackData(),
-            mailData: null
-        });
-    }
-    updateMailUI();
 }
 
 if (ghForm) {
@@ -518,32 +220,6 @@ if (ghDisconnectBtn) {
     ghDisconnectBtn.addEventListener("click", disconnectGitHub);
 }
 
-if (slackTokenForm) {
-    slackTokenForm.addEventListener("submit", function(e) {
-        e.preventDefault();
-        if (slackTokenInput && slackChannelIdInput) {
-            connectSlackBot(slackTokenInput.value, slackChannelIdInput.value);
-        }
-    });
-}
-
-if (slackTokenDisconnectBtn) {
-    slackTokenDisconnectBtn.addEventListener("click", disconnectSlack);
-}
-
-if (mailTokenForm) {
-    mailTokenForm.addEventListener("submit", function(e) {
-        e.preventDefault();
-        if (mailTokenInput) {
-            connectMail(mailTokenInput.value);
-        }
-    });
-}
-
-if (mailTokenDisconnectBtn) {
-    mailTokenDisconnectBtn.addEventListener("click", disconnectMail);
-}
-
 if (window.EasyThereFirebase) {
     window.EasyThereFirebase.onUserChanged(async function(user) {
         updateFirebaseUI(user);
@@ -553,15 +229,7 @@ if (window.EasyThereFirebase) {
                 if (cloudIntegrations.github) {
                     localStorage.setItem("easy_there_github_data", JSON.stringify(cloudIntegrations.github));
                 }
-                if (cloudIntegrations.slackData) {
-                    localStorage.setItem("easy_there_slack_data", JSON.stringify(cloudIntegrations.slackData));
-                }
-                if (cloudIntegrations.mailData) {
-                    localStorage.setItem("easy_there_mail_data", JSON.stringify(cloudIntegrations.mailData));
-                }
                 updateGitHubUI();
-                updateSlackUI();
-                updateMailUI();
             }
         }
     });
@@ -569,9 +237,3 @@ if (window.EasyThereFirebase) {
 
 updateUI();
 updateGitHubUI();
-updateSlackUI();
-updateMailUI();
-
-if (!getStoredMailData() && localStorage.getItem("easy_there_mail_disconnected") !== "true" && mailTokenInput && mailTokenInput.value) {
-    connectMail(mailTokenInput.value);
-}

@@ -793,64 +793,6 @@ h2 {
     gap: 12px;
 }
 
-.integration-field-block {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    flex: 1;
-}
-
-.integration-fields-row {
-    display: flex;
-    gap: 12px;
-}
-
-@media (max-width: 600px) {
-    .integration-fields-row {
-        flex-direction: column;
-    }
-}
-
-.slack-channel-card {
-    background-color: #080808;
-    border: 1px solid #1a1a1a;
-    border-radius: 6px;
-    padding: 12px 14px;
-    margin-top: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.slack-channel-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-}
-
-.slack-channel-name {
-    font-size: 0.95rem;
-    font-weight: 600;
-    color: #ffffff;
-}
-
-.slack-channel-meta {
-    font-size: 0.75rem;
-    color: #4ade80;
-}
-
-.slack-channel-topic {
-    font-size: 0.82rem;
-    color: #cccccc;
-    line-height: 1.4;
-}
-
-.slack-channel-purpose {
-    font-size: 0.78rem;
-    color: #888888;
-    line-height: 1.35;
-}
-
 .primary-btn {
     background-color: #ffffff;
     color: #000000;
@@ -1529,6 +1471,90 @@ h2 {
     font-weight: 600;
     color: #ffffff;
     margin: 0;
+}
+
+.project-card-link {
+    text-decoration: none;
+    color: inherit;
+}
+
+.project-card-link:hover .project-card-title {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+
+.project-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.project-open-link {
+    font-size: 0.78rem;
+    color: #aaaaaa;
+    text-decoration: none;
+    border: 1px solid #222222;
+    border-radius: 5px;
+    padding: 4px 10px;
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.project-open-link:hover {
+    color: #ffffff;
+    border-color: #444444;
+    background-color: #111111;
+}
+
+.project-detail-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.project-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #999999;
+    text-decoration: none;
+    font-size: 0.88rem;
+    transition: color 0.15s ease;
+}
+
+.project-back-link:hover {
+    color: #ffffff;
+}
+
+.project-detail-card {
+    background-color: #050505;
+    border: 1px solid #1a1a1a;
+    border-radius: 10px;
+    padding: 24px;
+}
+
+.project-detail-card.color-default { border-left: 3px solid #ffffff; }
+.project-detail-card.color-blue { border-left: 3px solid #3b82f6; }
+.project-detail-card.color-green { border-left: 3px solid #10b981; }
+.project-detail-card.color-purple { border-left: 3px solid #8b5cf6; }
+.project-detail-card.color-coral { border-left: 3px solid #f43f5e; }
+
+.project-detail-header {
+    margin-bottom: 10px;
+}
+
+.project-detail-title {
+    margin: 0;
+    font-size: 1.65rem;
+}
+
+.project-detail-description {
+    font-size: 0.92rem;
+    color: #aaaaaa;
+    line-height: 1.55;
+    margin: 10px 0 0 0;
+    word-break: break-word;
 }
 
 .project-due-badge {
@@ -2418,98 +2444,6 @@ h2 {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.mail-details-preview {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-    gap: 8px;
-    margin-top: 14px;
-}
-
-.mail-item-chip {
-    background-color: #080808;
-    border: 1px solid #1a1a1a;
-    border-radius: 6px;
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    text-decoration: none;
-    transition: border-color 0.15s ease;
-}
-
-.mail-item-chip:hover {
-    border-color: #333333;
-}
-
-.mail-item-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.mail-item-title {
-    color: #ffffff;
-    font-size: 0.86rem;
-    font-weight: 500;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.mail-item-status {
-    font-size: 0.7rem;
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-weight: 500;
-    text-transform: capitalize;
-}
-
-.mail-item-status.status-queued {
-    background-color: rgba(234, 179, 8, 0.15);
-    color: #eab308;
-}
-
-.mail-item-status.status-received {
-    background-color: rgba(74, 222, 128, 0.15);
-    color: #4ade80;
-}
-
-.mail-item-status.status-shipped,
-.mail-item-status.status-printed,
-.mail-item-status.status-in_transit {
-    background-color: rgba(96, 165, 250, 0.15);
-    color: #60a5fa;
-}
-
-.mail-item-bottom {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.mail-item-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-}
-
-.mail-tag-badge {
-    font-size: 0.68rem;
-    color: #a1a1aa;
-    background-color: #18181b;
-    padding: 2px 6px;
-    border-radius: 3px;
-    border: 1px solid #27272a;
-}
-
-.mail-item-date {
-    font-size: 0.7rem;
-    color: #71717a;
-    white-space: nowrap;
 }
 
 .integration-input-group {

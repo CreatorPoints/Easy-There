@@ -131,27 +131,6 @@
         }
     }
 
-    function getStoredSlackData() {
-        try {
-            const raw = localStorage.getItem("easy_there_slack_data");
-            if (raw) return JSON.parse(raw);
-        } catch (e) {}
-        return null;
-    }
-
-    function getStoredMailData() {
-        if (localStorage.getItem("easy_there_mail_disconnected") === "true") {
-            return null;
-        }
-        try {
-            const raw = localStorage.getItem("easy_there_mail_data");
-            if (raw) return JSON.parse(raw);
-        } catch (e) {}
-        return {
-            token: "th_apk_live_3cN2XKOQW1PVXnF8r0FVyFaRUGn4dK10w4rq"
-        };
-    }
-
     function saveAiMemories(memories) {
         try {
             localStorage.setItem("easy_there_ai_memories", JSON.stringify(memories));
@@ -183,7 +162,6 @@
         setLoading(true);
 
         try {
-            const slackData = getStoredSlackData();
             const payload = {
                 prompt: prompt,
                 currentDate: getTodayString(),
@@ -200,10 +178,7 @@
                 personality: getAiPersonality(),
                 customPersonality: getAiCustomPersonality(),
                 memories: getAiMemories(),
-                githubData: getStoredGitHubData(),
-                slackConnected: Boolean(slackData && slackData.token),
-                slackData: slackData,
-                mailData: getStoredMailData()
+                githubData: getStoredGitHubData()
             };
 
             const res = await fetch("/api/ai", {
@@ -335,9 +310,12 @@
                     }
                 } else if (data.action.type === "create_project" && data.action.title) {
                     const projects = getProjects();
+                    const cleanTitle = data.action.title.trim();
+                    const slug = cleanTitle.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-_]/g, "").replace(/-+/g, "-").replace(/^-|-$/g, "") || "project";
                     const newProj = {
                         id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-                        title: data.action.title.trim(),
+                        slug: slug,
+                        title: cleanTitle,
                         description: (data.action.description || "").trim(),
                         color: "default",
                         createdAt: new Date().toISOString(),
@@ -352,21 +330,6 @@
                     }
                     if (window.EasyThereProjects && window.EasyThereProjects.reload) {
                         window.EasyThereProjects.reload();
-                    }
-                } else if (data.action.type === "slack_message" && data.action.text) {
-                    if (slackData && slackData.token && slackData.channelId) {
-                        try {
-                            await fetch("/api/slack", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                    action: "send_message",
-                                    token: slackData.token,
-                                    channelId: slackData.channelId,
-                                    text: data.action.text
-                                })
-                            });
-                        } catch (err) {}
                     }
                 }
             }
