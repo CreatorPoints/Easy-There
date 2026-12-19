@@ -244,6 +244,9 @@
                             showResponse(accumulatedText, false);
                         } else if (evt.type === "done") {
                             data = evt;
+                            if (typeof evt.message === "string" && evt.message.trim().length > accumulatedText.trim().length) {
+                                accumulatedText = evt.message;
+                            }
                         }
                     } catch (parseErr) {}
                     return null;

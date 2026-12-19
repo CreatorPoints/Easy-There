@@ -264,10 +264,26 @@ function formatProjects(list) {
             Array.isArray(p.tags) && p.tags.length > 0 ? `tags: ${p.tags.join(', ')}` : null
         ].filter(Boolean).join(' | ');
         const desc = p.description ? ` (${p.description})` : '';
+        const links = p.links && typeof p.links === 'object'
+            ? [
+                p.links.repoUrl ? `Repo: ${p.links.repoUrl}` : null,
+                p.links.liveUrl ? `Live: ${p.links.liveUrl}` : null,
+                p.links.docsUrl ? `Docs: ${p.links.docsUrl}` : null
+            ].filter(Boolean).join(' | ')
+            : '';
+        const linksStr = links ? ` [Links: ${links}]` : '';
         const tasks = Array.isArray(p.tasks) ? p.tasks : [];
-        const taskStr = tasks.length > 0 ? ` [Tasks: ${tasks.map(t => `${t.completed || t.status === 'done' ? '[x]' : (t.status === 'in_progress' ? '[~]' : '[ ]')} ${t.text}${t.dueDate ? ` (due ${t.dueDate})` : ''}`).join(', ')}]` : '';
-        const notesSnippet = p.notes && typeof p.notes === 'string' && p.notes.trim() ? ` [Notes: ${p.notes.trim().slice(0, 1000)}]` : '';
-        return `${title} [${meta}]${desc}${taskStr}${notesSnippet}`;
+        const taskStr = tasks.length > 0 ? ` [Tasks: ${tasks.map(t => {
+            const st = t.completed || t.status === 'done' ? '[x]' : (t.status === 'in_progress' ? '[~]' : '[ ]');
+            const extra = [
+                t.dueDate ? `due ${t.dueDate}` : null,
+                t.url ? `url: ${t.url}` : null,
+                t.notes ? `notes: ${String(t.notes).slice(0, 200)}` : null
+            ].filter(Boolean).join(', ');
+            return `${st} ${t.text}${extra ? ` (${extra})` : ''}`;
+        }).join('; ')}]` : '';
+        const notesSnippet = p.notes && typeof p.notes === 'string' && p.notes.trim() ? ` [Notes: ${p.notes.trim().slice(0, 3000)}]` : '';
+        return `${title} [${meta}]${desc}${linksStr}${taskStr}${notesSnippet}`;
     }).join('\n');
 }
 
@@ -295,47 +311,66 @@ function formatGitHub(gh) {
     return `@${gh.username} repos: ${repoStr || 'none'}${issueStr}`;
 }
 
-function extractMessageTokens(accumulated, state) {
-    if (state.messageDone) return '';
-    if (!state.inMessage) {
-        const match = accumulated.match(/"message"\s*:\s*"/);
-        if (!match) return '';
-        state.inMessage = true;
-        state.scanIndex = match.index + match[0].length;
+const META_MARKER = '```easythere-meta';
+
+function pushStreamChunk(delta, state) {
+    if (!delta) return '';
+    state.raw += delta;
+    if (state.inMeta) return '';
+
+    const markerIdx = state.raw.indexOf(META_MARKER);
+    if (markerIdx !== -1) {
+        state.inMeta = true;
+        const visiblePart = state.raw.slice(state.emittedUpTo, markerIdx);
+        state.emittedUpTo = markerIdx;
+        return visiblePart.replace(/\s+$/, '');
     }
-    let emitted = '';
-    while (state.scanIndex < accumulated.length) {
-        const ch = accumulated[state.scanIndex];
-        if (ch === '\\') {
-            if (state.scanIndex + 1 >= accumulated.length) break;
-            const nextCh = accumulated[state.scanIndex + 1];
-            if (nextCh === '"') emitted += '"';
-            else if (nextCh === '\\') emitted += '\\';
-            else if (nextCh === '/') emitted += '/';
-            else if (nextCh === 'b') emitted += '\b';
-            else if (nextCh === 'f') emitted += '\f';
-            else if (nextCh === 'n') emitted += '\n';
-            else if (nextCh === 'r') emitted += '\r';
-            else if (nextCh === 't') emitted += '\t';
-            else if (nextCh === 'u') {
-                if (state.scanIndex + 5 >= accumulated.length) break;
-                const hex = accumulated.slice(state.scanIndex + 2, state.scanIndex + 6);
-                emitted += String.fromCharCode(parseInt(hex, 16));
-                state.scanIndex += 4;
-            } else {
-                emitted += nextCh;
+
+    const safeEnd = Math.max(state.emittedUpTo, state.raw.length - META_MARKER.length);
+    if (safeEnd <= state.emittedUpTo) return '';
+    const emit = state.raw.slice(state.emittedUpTo, safeEnd);
+    state.emittedUpTo = safeEnd;
+    return emit;
+}
+
+function flushStreamTail(state) {
+    if (state.inMeta) return '';
+    const remaining = state.raw.slice(state.emittedUpTo);
+    state.emittedUpTo = state.raw.length;
+    return remaining;
+}
+
+function parseMetaEnvelope(rawText) {
+    const raw = String(rawText || '');
+    const markerIdx = raw.indexOf(META_MARKER);
+    if (markerIdx !== -1) {
+        const message = raw.slice(0, markerIdx).trim();
+        const after = raw.slice(markerIdx + META_MARKER.length);
+        const endFence = after.indexOf('```');
+        const jsonCandidate = (endFence !== -1 ? after.slice(0, endFence) : after).trim();
+        let meta = {};
+        try {
+            meta = JSON.parse(jsonCandidate);
+        } catch (e) {
+            const m = jsonCandidate.match(/\{[\s\S]*\}/);
+            if (m) {
+                try { meta = JSON.parse(m[0]); } catch (e2) {}
             }
-            state.scanIndex += 2;
-        } else if (ch === '"') {
-            state.messageDone = true;
-            state.scanIndex++;
-            break;
-        } else {
-            emitted += ch;
-            state.scanIndex++;
         }
+        return { message, meta };
     }
-    return emitted;
+
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('{') && /"message"\s*:/.test(trimmed)) {
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && typeof parsed.message === 'string') {
+                return { message: parsed.message, meta: parsed };
+            }
+        } catch (e) {}
+    }
+
+    return { message: trimmed, meta: {} };
 }
 
 module.exports = async function handler(req, res) {
@@ -447,32 +482,34 @@ User State:
 - GitHub: ${githubText}
 ${webSearchText ? `\nLive Search Results:\n${webSearchText}\n` : ''}
 Rules:
-1. Output valid JSON only with "message" as the first key:
+1. Write your complete Markdown reply directly first (never wrap the whole reply in JSON). Supports lists, tables, code blocks, LaTeX ($math$, $$math$$), and Mermaid (\`\`\`mermaid).
+2. At the very end of your response, append a single metadata block using this exact fence:
+\`\`\`easythere-meta
 {
-  "message": "Direct markdown response. Supports LaTeX ($math$, $$math$$) and Mermaid (\`\`\`mermaid).",
-  "actions": [
-    {"type": "create_todo", "text": "...", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD", "recurrence": "none|daily|weekly|monthly"}
-    | {"type": "toggle_todo", "id": "todo_...", "text": "...", "completed": true}
-    | {"type": "update_todo", "id": "todo_...", "text": "...", "priority": "high", "dueDate": "YYYY-MM-DD"}
-    | {"type": "delete_todo", "id": "todo_..."}
-    | {"type": "create_event", "title": "...", "date": "YYYY-MM-DD", "time": "HH:MM AM/PM - HH:MM AM/PM", "startMinutes": 540, "endMinutes": 600, "recurrence": "none|daily|weekly|monthly", "notes": "..."}
-    | {"type": "update_event", "id": "evt_...", "date": "YYYY-MM-DD", "title": "...", "time": "...", "startMinutes": 540, "endMinutes": 600}
-    | {"type": "delete_event", "id": "evt_...", "date": "YYYY-MM-DD"}
-    | {"type": "create_project", "title": "...", "description": "...", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD", "tags": ["..."]}
-    | {"type": "update_project", "project": "slug-or-title", "status": "planning|active|paused|completed|archived", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD", "appendNotes": "..."}
-    | {"type": "add_project_task", "project": "slug-or-title", "text": "...", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD"}
-    | {"type": "toggle_project_task", "project": "slug-or-title", "task": "task-id-or-text", "completed": true}
-    | {"type": "create_note", "title": "...", "folder": "...", "tags": ["..."], "content": "..."}
-  ],
+  "actions": [],
   "chatTitle": "Concise 2-5 word topic title",
-  "newMemory": null | "fact to store",
-  "forgetMemory": null | "exact memory text to remove",
-  "webSearchUsed": boolean
+  "newMemory": null,
+  "forgetMemory": null,
+  "webSearchUsed": false
 }
-2. Questions: Answer directly using schedule, to-dos, projects, notes, or GitHub. Resolve pronouns from history.
-3. Multi-step Actions: Emit all needed actions in the "actions" array (or [] if none). Use exact YYYY-MM-DD dates and prefer IDs shown above.
-4. Memory: Extract durable user facts/preferences into newMemory or remove via forgetMemory.
-5. Markdown: Format clearly with lists, tables, KaTeX, Mermaid, and cite web search URLs when used.`;
+\`\`\`
+Allowed "actions" items:
+- {"type": "create_todo", "text": "...", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD", "recurrence": "none|daily|weekly|monthly"}
+- {"type": "toggle_todo", "id": "todo_...", "text": "...", "completed": true}
+- {"type": "update_todo", "id": "todo_...", "text": "...", "priority": "high", "dueDate": "YYYY-MM-DD"}
+- {"type": "delete_todo", "id": "todo_..."}
+- {"type": "create_event", "title": "...", "date": "YYYY-MM-DD", "time": "HH:MM AM/PM - HH:MM AM/PM", "startMinutes": 540, "endMinutes": 600, "recurrence": "none|daily|weekly|monthly", "notes": "..."}
+- {"type": "update_event", "id": "evt_...", "date": "YYYY-MM-DD", "title": "...", "time": "...", "startMinutes": 540, "endMinutes": 600}
+- {"type": "delete_event", "id": "evt_...", "date": "YYYY-MM-DD"}
+- {"type": "create_project", "title": "...", "description": "...", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD", "tags": ["..."]}
+- {"type": "update_project", "project": "slug-or-title", "status": "planning|active|paused|completed|archived", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD", "appendNotes": "..."}
+- {"type": "add_project_task", "project": "slug-or-title", "text": "...", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD"}
+- {"type": "toggle_project_task", "project": "slug-or-title", "task": "task-id-or-text", "completed": true}
+- {"type": "create_note", "title": "...", "folder": "...", "tags": ["..."], "content": "..."}
+3. Questions: Answer directly and thoroughly using schedule, to-dos, projects (including links, tasks, notes), notes, or GitHub. Resolve pronouns from history.
+4. Multi-step Actions: Emit all needed actions in "actions" (or [] if none). Use exact YYYY-MM-DD dates and prefer IDs shown above.
+5. Memory: Extract durable user facts/preferences into "newMemory" or remove via "forgetMemory".
+6. Cite web search URLs when used and set "webSearchUsed": true.`;
 
     const messages = [{ role: 'system', content: systemPrompt }];
 
@@ -516,7 +553,6 @@ Rules:
             },
             body: JSON.stringify({
                 model: selectedModel,
-                response_format: { type: 'json_object' },
                 messages: messages,
                 max_tokens: 3500,
                 temperature: 0.2,
@@ -534,17 +570,19 @@ Rules:
             if (!rawContent) {
                 return res.status(502).json({ error: 'Empty response from AI' });
             }
-            let parsed;
-            try {
-                parsed = JSON.parse(rawContent);
-            } catch (e) {
-                const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
-                parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : { message: rawContent, actions: [] };
-            }
-            if (!Array.isArray(parsed.actions) && parsed.action) {
-                parsed.actions = [parsed.action];
-            }
-            return res.status(200).json(parsed);
+            const env = parseMetaEnvelope(rawContent);
+            const actions = Array.isArray(env.meta.actions)
+                ? env.meta.actions
+                : (env.meta.action && typeof env.meta.action === 'object' ? [env.meta.action] : []);
+            return res.status(200).json({
+                message: env.message || rawContent,
+                actions,
+                action: actions[0] || null,
+                chatTitle: env.meta.chatTitle || null,
+                newMemory: env.meta.newMemory || null,
+                forgetMemory: env.meta.forgetMemory || null,
+                webSearchUsed: Boolean(env.meta.webSearchUsed || (webSearchResults && webSearchResults.length > 0))
+            });
         }
 
         res.writeHead(200, {
@@ -556,71 +594,63 @@ Rules:
 
         const decoder = new TextDecoder();
         let sseBuffer = '';
-        let accumulatedJson = '';
-        const streamState = { inMessage: false, messageDone: false, scanIndex: 0 };
+        const streamState = { raw: '', emittedUpTo: 0, inMeta: false };
+        let streamSentAny = false;
+
+        const processDeltaLine = (rawLine) => {
+            const line = rawLine.trim();
+            if (!line || line.startsWith(':') || line === 'data: [DONE]' || !line.startsWith('data: ')) return;
+            try {
+                const parsedChunk = JSON.parse(line.slice(6));
+                const delta = parsedChunk.choices?.[0]?.delta?.content || '';
+                if (!delta) return;
+                const emit = pushStreamChunk(delta, streamState);
+                if (emit) {
+                    if (!streamState.raw.trimStart().startsWith('{')) {
+                        streamSentAny = true;
+                        res.write(`data: ${JSON.stringify({ type: 'token', content: emit })}\n\n`);
+                    }
+                }
+            } catch (e) {}
+        };
 
         for await (const chunk of response.body) {
             sseBuffer += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
             const lines = sseBuffer.split('\n');
             sseBuffer = lines.pop() || '';
-
             for (let i = 0; i < lines.length; i++) {
-                const line = lines[i].trim();
-                if (!line || line.startsWith(':') || line === 'data: [DONE]' || !line.startsWith('data: ')) continue;
-                try {
-                    const parsedChunk = JSON.parse(line.slice(6));
-                    const delta = parsedChunk.choices?.[0]?.delta?.content || '';
-                    if (delta) {
-                        accumulatedJson += delta;
-                        const textToken = extractMessageTokens(accumulatedJson, streamState);
-                        if (textToken) {
-                            res.write(`data: ${JSON.stringify({ type: 'token', content: textToken })}\n\n`);
-                        }
-                    }
-                } catch (e) {}
+                processDeltaLine(lines[i]);
             }
         }
 
-        if (sseBuffer.trim().startsWith('data: ') && sseBuffer.trim() !== 'data: [DONE]') {
-            try {
-                const parsedChunk = JSON.parse(sseBuffer.trim().slice(6));
-                const delta = parsedChunk.choices?.[0]?.delta?.content || '';
-                if (delta) {
-                    accumulatedJson += delta;
-                    const textToken = extractMessageTokens(accumulatedJson, streamState);
-                    if (textToken) {
-                        res.write(`data: ${JSON.stringify({ type: 'token', content: textToken })}\n\n`);
-                    }
-                }
-            } catch (e) {}
+        if (sseBuffer.trim()) {
+            processDeltaLine(sseBuffer);
         }
 
-        if (!streamState.inMessage && accumulatedJson.trim()) {
-            res.write(`data: ${JSON.stringify({ type: 'token', content: accumulatedJson })}\n\n`);
+        const tail = flushStreamTail(streamState);
+        if (tail && !streamState.raw.trimStart().startsWith('{')) {
+            streamSentAny = true;
+            res.write(`data: ${JSON.stringify({ type: 'token', content: tail })}\n\n`);
         }
 
-        let parsed = {};
-        try {
-            parsed = JSON.parse(accumulatedJson);
-        } catch (e) {
-            const jsonMatch = accumulatedJson.match(/\{[\s\S]*\}/);
-            if (jsonMatch) {
-                try { parsed = JSON.parse(jsonMatch[0]); } catch (e2) {}
-            }
+        const env = parseMetaEnvelope(streamState.raw);
+        if (!streamSentAny && env.message) {
+            res.write(`data: ${JSON.stringify({ type: 'token', content: env.message })}\n\n`);
         }
 
-        const actions = Array.isArray(parsed.actions)
-            ? parsed.actions
-            : (parsed.action && typeof parsed.action === 'object' ? [parsed.action] : []);
+        const actions = Array.isArray(env.meta.actions)
+            ? env.meta.actions
+            : (env.meta.action && typeof env.meta.action === 'object' ? [env.meta.action] : []);
 
         const donePayload = JSON.stringify({
             type: 'done',
+            message: env.message || null,
             actions,
             action: actions[0] || null,
-            chatTitle: parsed.chatTitle || null,
-            newMemory: parsed.newMemory || null,
-            forgetMemory: parsed.forgetMemory || null,
-            webSearchUsed: Boolean(parsed.webSearchUsed || (webSearchResults && webSearchResults.length > 0))
+            chatTitle: env.meta.chatTitle || null,
+            newMemory: env.meta.newMemory || null,
+            forgetMemory: env.meta.forgetMemory || null,
+            webSearchUsed: Boolean(env.meta.webSearchUsed || (webSearchResults && webSearchResults.length > 0))
         });
         res.write(`data: ${donePayload}\n\n`);
         res.end();

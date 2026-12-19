@@ -291,6 +291,31 @@
         window.speechSynthesis.speak(utterance);
     }
 
+    function sanitizeHtmlFragment(html) {
+        const tpl = document.createElement("template");
+        tpl.innerHTML = String(html || "");
+        tpl.content.querySelectorAll("script, iframe, object, embed, style").forEach(function(el) {
+            el.remove();
+        });
+        tpl.content.querySelectorAll("*").forEach(function(el) {
+            Array.from(el.attributes).forEach(function(attr) {
+                const name = attr.name.toLowerCase();
+                const val = attr.value.trim().toLowerCase();
+                if (name.startsWith("on")) {
+                    el.removeAttribute(attr.name);
+                } else if (name === "href" || name === "src") {
+                    const allowed = val.startsWith("https://") || val.startsWith("http://") || val.startsWith("/") || val.startsWith("#");
+                    if (!allowed) el.removeAttribute(attr.name);
+                }
+            });
+            if (el.tagName === "A") {
+                el.setAttribute("target", "_blank");
+                el.setAttribute("rel", "noopener noreferrer");
+            }
+        });
+        return tpl.innerHTML;
+    }
+
     function renderRichAssistantContent(rawText, container) {
         if (!rawText || !container) return;
 
@@ -331,7 +356,7 @@
             html = html.replace(item.token, renderedMath);
         });
 
-        container.innerHTML = html;
+        container.innerHTML = sanitizeHtmlFragment(html);
 
         const mermaidCodes = container.querySelectorAll("pre code.language-mermaid, pre code[class*='language-mermaid']");
         if (mermaidCodes.length > 0) {
@@ -855,7 +880,7 @@
                     }
                     msg.pendingActions = [];
                     saveChats();
-                    renderMessages();
+                    renderActiveChatMessages();
                 });
 
                 const cancelBtn = document.createElement("button");
@@ -865,7 +890,7 @@
                 cancelBtn.addEventListener("click", function() {
                     msg.pendingActions = [];
                     saveChats();
-                    renderMessages();
+                    renderActiveChatMessages();
                 });
 
                 confirmBtns.appendChild(confirmBtn);
@@ -1400,7 +1425,7 @@
                                 assistantMsg.content = accumulatedText;
                                 if (bubbleEl && activeChatId === currentTargetChatId) {
                                     if (window.marked && typeof window.marked.parse === "function") {
-                                        bubbleEl.innerHTML = window.marked.parse(accumulatedText, { breaks: true, gfm: true });
+                                        bubbleEl.innerHTML = sanitizeHtmlFragment(window.marked.parse(accumulatedText, { breaks: true, gfm: true }));
                                     } else {
                                         bubbleEl.textContent = accumulatedText;
                                     }
@@ -1408,6 +1433,10 @@
                                 }
                             } else if (evt.type === "done") {
                                 doneData = evt;
+                                if (typeof evt.message === "string" && evt.message.trim().length > accumulatedText.trim().length) {
+                                    accumulatedText = evt.message;
+                                    assistantMsg.content = accumulatedText;
+                                }
                             }
                         } catch (e) {}
                     }
