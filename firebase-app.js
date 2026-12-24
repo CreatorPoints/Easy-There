@@ -36,17 +36,24 @@ function makeClientId(prefix) {
     return `${prefix}_${Date.now()}_${hex}`;
 }
 
+let firestoreSettingsApplied = false;
+
 function getDb() {
     if (!currentUser || typeof firebase === "undefined") return null;
     if (!db) {
         try {
             db = firebase.firestore();
-            db.settings({
-                experimentalForceLongPolling: true,
-                merge: true
-            });
         } catch (e) {
             db = null;
+            return null;
+        }
+        if (!firestoreSettingsApplied) {
+            firestoreSettingsApplied = true;
+            try {
+                db.settings({
+                    experimentalForceLongPolling: true
+                });
+            } catch (e) {}
         }
     }
     return db;

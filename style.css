@@ -1,5 +1,12 @@
 html {
+    color-scheme: dark;
     overflow-x: hidden;
+}
+
+input,
+select,
+textarea {
+    color-scheme: dark;
 }
 
 * {
@@ -4538,11 +4545,11 @@ h2 {
 
 .et-toast-stack {
     position: fixed;
-    top: 64px;
-    right: 20px;
+    bottom: 24px;
+    right: 24px;
     z-index: 1900;
     display: flex;
-    flex-direction: column;
+    flex-direction: column-reverse;
     gap: 10px;
     width: min(350px, calc(100vw - 24px));
     pointer-events: none;
@@ -4663,7 +4670,7 @@ h2 {
 @media (max-width: 640px) {
     .et-toast-stack {
         right: 12px;
-        top: 58px;
+        bottom: 84px;
     }
 
     .et-notif-popover {

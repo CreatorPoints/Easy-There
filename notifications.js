@@ -443,9 +443,16 @@
         saveNotifications();
         updateBellBadge();
         renderPopoverContents();
-        showToast(entry);
         if (!cfg.silent) playChime();
-        if (!cfg.inAppOnly) showOsNotification(entry);
+
+        const isTabHidden = document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
+        const canNativeOs = typeof Notification !== "undefined" && Notification.permission === "granted" && !cfg.inAppOnly;
+
+        if (cfg.forceOs || (isTabHidden && canNativeOs)) {
+            showOsNotification(entry);
+        } else {
+            showToast(entry);
+        }
         return entry;
     }
 
