@@ -10,6 +10,7 @@ const READ_ONLY_TOOLS = new Set([
     'list_notes',
     'get_note',
     'list_reminders',
+    'list_timetable',
     'get_agenda',
     'search_all'
 ]);
@@ -20,6 +21,21 @@ const ALLOWED_COLORS = new Set(['default', 'blue', 'green', 'purple', 'coral']);
 const ALLOWED_RECURRENCE = new Set(['none', 'daily', 'weekly', 'monthly']);
 const ALLOWED_TASK_STAGES = new Set(['todo', 'in_progress', 'done']);
 const ALLOWED_REMINDER_TYPES = new Set(['daily', 'weekly', 'monthly', 'dates']);
+const ALLOWED_TIMETABLE_CATEGORIES = new Set(['routine', 'study', 'break', 'health', 'leisure', 'meals', 'sleep']);
+
+function normalizeTimetableTime(val, required) {
+    const s = String(val || '').trim();
+    if (!s) {
+        if (required) throw new Error('startTime must be valid 24h HH:MM');
+        return '';
+    }
+    const m = s.match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) throw new Error('Time must be valid 24h HH:MM');
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) throw new Error('Time must be valid 24h HH:MM');
+    return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
 
 function reminderMatchesDate(rem, dateStr) {
     if (!rem || rem.enabled === false || !fsHelper.isValidCalendarDate(dateStr)) return false;
@@ -548,6 +564,77 @@ const TOOLS = [
                 id: { type: 'string', description: 'Reminder ID (rem_...)' }
             },
             required: ['id']
+        }
+    },
+    {
+        name: 'list_timetable',
+        description: 'List all daily Timetable slots sorted chronologically.',
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'add_timetable_slot',
+        description: 'Add a slot to the daily Timetable.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                startTime: { type: 'string', description: '24h HH:MM' },
+                endTime: { type: 'string', description: 'Optional 24h HH:MM' },
+                activity: { type: 'string' },
+                category: { type: 'string', enum: ['routine', 'study', 'break', 'health', 'leisure', 'meals', 'sleep'] },
+                notes: { type: 'string' }
+            },
+            required: ['startTime', 'activity']
+        }
+    },
+    {
+        name: 'update_timetable_slot',
+        description: 'Update an existing Timetable slot by strict id (tt_...).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'string', description: 'Slot ID (tt_...)' },
+                startTime: { type: 'string', description: '24h HH:MM' },
+                endTime: { type: 'string', description: '24h HH:MM or empty string' },
+                activity: { type: 'string' },
+                category: { type: 'string', enum: ['routine', 'study', 'break', 'health', 'leisure', 'meals', 'sleep'] },
+                notes: { type: 'string' }
+            },
+            required: ['id']
+        }
+    },
+    {
+        name: 'delete_timetable_slot',
+        description: 'Delete a Timetable slot by strict id (tt_...).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'string', description: 'Slot ID (tt_...)' }
+            },
+            required: ['id']
+        }
+    },
+    {
+        name: 'replace_timetable',
+        description: 'Replace the entire daily Timetable with a new list of slots.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                slots: {
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            startTime: { type: 'string' },
+                            endTime: { type: 'string' },
+                            activity: { type: 'string' },
+                            category: { type: 'string', enum: ['routine', 'study', 'break', 'health', 'leisure', 'meals', 'sleep'] },
+                            notes: { type: 'string' }
+                        },
+                        required: ['startTime', 'activity']
+                    }
+                }
+            },
+            required: ['slots']
         }
     },
     {
@@ -1181,6 +1268,84 @@ async function executeTool(name, args, ctx) {
         return { ok: true, deletedId: args.id };
     }
 
+    if (name === 'list_timetable') {
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/timetable`);
+        const slots = docs.map(d => ({ ...(d.data || {}), id: d.id }))
+            .sort((a, b) => String(a.startTime || '99:99').localeCompare(String(b.startTime || '99:99')));
+        return { slots, total: slots.length };
+    }
+
+    if (name === 'add_timetable_slot') {
+        const activity = String(args.activity || '').trim().slice(0, 200);
+        if (!activity) throw new Error('activity is required');
+        const startTime = normalizeTimetableTime(args.startTime, true);
+        const endTime = normalizeTimetableTime(args.endTime, false);
+        const id = fsHelper.makeId('tt');
+        const slot = {
+            id,
+            startTime,
+            endTime,
+            activity,
+            category: ALLOWED_TIMETABLE_CATEGORIES.has(args.category) ? args.category : 'routine',
+            notes: typeof args.notes === 'string' ? args.notes.trim().slice(0, 500) : '',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+        };
+        await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(id)}`, slot);
+        return { ok: true, slot };
+    }
+
+    if (name === 'update_timetable_slot') {
+        if (!args.id) throw new Error('id is required');
+        const existing = await fsHelper.getDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(args.id)}`);
+        if (!existing) throw new Error('Timetable slot not found');
+        const updates = { updatedAt: new Date().toISOString() };
+        if (typeof args.startTime === 'string') updates.startTime = normalizeTimetableTime(args.startTime, true);
+        if (typeof args.endTime === 'string') updates.endTime = normalizeTimetableTime(args.endTime, false);
+        if (typeof args.activity === 'string' && args.activity.trim()) updates.activity = args.activity.trim().slice(0, 200);
+        if (ALLOWED_TIMETABLE_CATEGORIES.has(args.category)) updates.category = args.category;
+        if (typeof args.notes === 'string') updates.notes = args.notes.trim().slice(0, 500);
+        const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(args.id)}`, updates, existing.updateTime);
+        return { ok: true, slot: saved.data };
+    }
+
+    if (name === 'delete_timetable_slot') {
+        if (!args.id) throw new Error('id is required');
+        const deleted = await fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(args.id)}`);
+        if (!deleted) throw new Error('Timetable slot not found');
+        return { ok: true, deletedId: args.id };
+    }
+
+    if (name === 'replace_timetable') {
+        const rawSlots = Array.isArray(args.slots) ? args.slots.slice(0, 60) : [];
+        const existingDocs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/timetable`);
+        const prepared = rawSlots.map((s, idx) => {
+            const activity = String(s?.activity || '').trim().slice(0, 200);
+            if (!activity) throw new Error(`Slot ${idx + 1} activity is required`);
+            const startTime = normalizeTimetableTime(s.startTime, true);
+            const endTime = normalizeTimetableTime(s.endTime, false);
+            const id = `tt_${String(idx + 1).padStart(2, '0')}_${startTime.replace(':', '')}`;
+            return {
+                id,
+                startTime,
+                endTime,
+                activity,
+                category: ALLOWED_TIMETABLE_CATEGORIES.has(s.category) ? s.category : 'routine',
+                notes: typeof s.notes === 'string' ? s.notes.trim().slice(0, 500) : '',
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString()
+            };
+        });
+        await Promise.all(existingDocs.map(d =>
+            fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(d.docId || d.id)}`).catch(() => {})
+        ));
+        await Promise.all(prepared.map(slot =>
+            fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(slot.id)}`, slot)
+        ));
+        prepared.sort((a, b) => a.startTime.localeCompare(b.startTime));
+        return { ok: true, slots: prepared, total: prepared.length };
+    }
+
     if (name === 'get_agenda') {
         const refDate = args.date && fsHelper.isValidCalendarDate(args.date) ? args.date : new Date().toISOString().slice(0, 10);
         const [eventDocs, todoDocs, projDocs, remDocs] = await Promise.all([
@@ -1330,6 +1495,12 @@ function buildMcpPushPayload(toolName, output) {
     if ((toolName === 'add_reminder' || toolName === 'update_reminder' || toolName === 'toggle_reminder') && output.reminder) {
         return { title: 'Agent updated Task reminder', body: output.reminder.title, url: '/tasks', tag: `mcp_rem_${output.reminder.id}`, category: 'agent' };
     }
+    if ((toolName === 'add_timetable_slot' || toolName === 'update_timetable_slot') && output.slot) {
+        return { title: 'Agent updated Timetable', body: `${output.slot.startTime} ${output.slot.activity}`, url: '/timetable', tag: `mcp_tt_${output.slot.id}`, category: 'agent' };
+    }
+    if (toolName === 'replace_timetable') {
+        return { title: 'Agent replaced Timetable', body: `Saved ${output.total || 0} timetable slots.`, url: '/timetable', tag: `mcp_tt_replace_${Date.now()}`, category: 'agent' };
+    }
     if (toolName === 'batch_mutate' && Array.isArray(output.results)) {
         return { title: 'Agent batch update', body: `Completed ${output.results.length} workspace update(s).`, url: '/', tag: `mcp_batch_${Date.now()}`, category: 'agent' };
     }
@@ -1364,7 +1535,7 @@ async function handleJsonRpcMessage(msg, ctx) {
                     prompts: { listChanged: false }
                 },
                 serverInfo: { name: 'easy-there-mcp', version: '2.0.0' },
-                instructions: 'Always use strict YYYY-MM-DD calendar dates, 24h HH:MM times, and IANA timezone strings (e.g. Asia/Kolkata, UTC). Prefer immutable IDs (todo_..., rem_..., evt_..., mem_..., proj_..., task_..., note_...) or project slugs over titles. On projects and notes, use appendNotes/appendContent instead of overwriting full Markdown unless intentionally replacing all content. Prefer archive_project over delete_project. Use list_reminders/add_reminder/update_reminder/toggle_reminder/delete_reminder for recurring or date-scheduled Tasks reminders.'
+                instructions: 'Always use strict YYYY-MM-DD calendar dates, 24h HH:MM times, and IANA timezone strings (e.g. Asia/Kolkata, UTC). Prefer immutable IDs (todo_..., rem_..., tt_..., evt_..., mem_..., proj_..., task_..., note_...) or project slugs over titles. On projects and notes, use appendNotes/appendContent instead of overwriting full Markdown unless intentionally replacing all content. Prefer archive_project over delete_project. Use list_reminders/add_reminder/update_reminder/toggle_reminder/delete_reminder for recurring or date-scheduled Tasks reminders, and list_timetable/add_timetable_slot/update_timetable_slot/delete_timetable_slot/replace_timetable for the daily Timetable.'
             }
         };
     }
@@ -1466,7 +1637,8 @@ async function handleJsonRpcMessage(msg, ctx) {
             { uri: 'easythere://events', name: 'Calendar Events', mimeType: 'application/json' },
             { uri: 'easythere://memories', name: 'AI Memories', mimeType: 'application/json' },
             { uri: 'easythere://notes', name: 'Standalone Notes', mimeType: 'application/json' },
-            { uri: 'easythere://reminders', name: 'Scheduled Tasks & Reminders', mimeType: 'application/json' }
+            { uri: 'easythere://reminders', name: 'Scheduled Tasks & Reminders', mimeType: 'application/json' },
+            { uri: 'easythere://timetable', name: 'Daily Timetable', mimeType: 'application/json' }
         ];
         projDocs.forEach(d => {
             const slug = fsHelper.getProjectSlug(d.data);
@@ -1499,6 +1671,10 @@ async function handleJsonRpcMessage(msg, ctx) {
         }
         if (uri === 'easythere://memories') {
             const data = await executeTool('list_memories', {}, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
+        }
+        if (uri === 'easythere://timetable') {
+            const data = await executeTool('list_timetable', {}, ctx);
             return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
         }
         if (uri === 'easythere://reminders') {

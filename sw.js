@@ -1,7 +1,8 @@
-const CACHE_NAME = "easy-there-v4";
+const CACHE_NAME = "easy-there-v5";
 const STATIC_ASSETS = [
     "/",
     "/tasks",
+    "/timetable",
     "/projects",
     "/notes",
     "/calendar",
@@ -19,6 +20,7 @@ const STATIC_ASSETS = [
     "/sidebar.js",
     "/todo.js",
     "/tasks.js",
+    "/timetable.js",
     "/projects.js",
     "/project-workspace.js",
     "/notes.js",

@@ -28,6 +28,10 @@ service cloud.firestore {
       match /reminders/{reminderId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
+
+      match /timetable/{slotId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
     }
 
     match /mcp_tokens/{tokenHash} {

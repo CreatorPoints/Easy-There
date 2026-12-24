@@ -22,7 +22,8 @@ const knownSubDocs = {
     events: new Map(),
     memories: new Map(),
     notes: new Map(),
-    reminders: new Map()
+    reminders: new Map(),
+    timetable: new Map()
 };
 const hydratedSubcollections = new Set();
 
@@ -125,6 +126,23 @@ function normalizeMemoryDoc(mem) {
         text: String(mem?.text || "").trim(),
         createdAt: mem?.createdAt || new Date().toISOString(),
         updatedAt: mem?.updatedAt || new Date().toISOString()
+    };
+}
+
+function normalizeTimetableDoc(slot) {
+    const id = slot && slot.id ? String(slot.id) : makeClientId("tt");
+    const category = ["routine", "study", "break", "health", "leisure", "meals", "sleep"].includes(slot?.category)
+        ? slot.category
+        : "routine";
+    return {
+        id: id,
+        startTime: typeof slot?.startTime === "string" ? slot.startTime.trim() : "00:00",
+        endTime: typeof slot?.endTime === "string" ? slot.endTime.trim() : "",
+        activity: String(slot?.activity || "Activity").trim() || "Activity",
+        category: category,
+        notes: typeof slot?.notes === "string" ? slot.notes : "",
+        createdAt: slot?.createdAt || new Date().toISOString(),
+        updatedAt: slot?.updatedAt || new Date().toISOString()
     };
 }
 
@@ -439,6 +457,24 @@ function startRealtimeUserSync(user) {
             }
             if (isRemoteUpdate && window.EasyThereNotifications && window.EasyThereNotifications.notifyAgentUpdate) {
                 window.EasyThereNotifications.notifyAgentUpdate("reminders", sorted.length);
+            }
+        }
+    });
+
+    attachSubcollectionListener(database, user, "timetable", function(docs, isRemoteUpdate) {
+        const sorted = docs.slice().sort(function(a, b) {
+            return String(a.startTime || "99:99").localeCompare(String(b.startTime || "99:99"));
+        });
+        const nextStr = JSON.stringify(sorted);
+        if (nextStr !== localStorage.getItem("easy_there_timetable")) {
+            try {
+                localStorage.setItem("easy_there_timetable", nextStr);
+            } catch (e) {}
+            if (window.EasyThereTimetable && window.EasyThereTimetable.reload) {
+                window.EasyThereTimetable.reload();
+            }
+            if (isRemoteUpdate && window.EasyThereNotifications && window.EasyThereNotifications.notifyAgentUpdate) {
+                window.EasyThereNotifications.notifyAgentUpdate("timetable", sorted.length);
             }
         }
     });
@@ -845,6 +881,23 @@ async function fetchRemindersFromCloud() {
     });
 }
 
+async function syncTimetableToCloud(slots, options) {
+    const list = Array.isArray(slots) ? slots.map(normalizeTimetableDoc) : [];
+    await diffSyncSubcollection("timetable", list, options);
+}
+
+async function deleteTimetableSlotFromCloud(id) {
+    await deleteSubdoc("timetable", id);
+}
+
+async function fetchTimetableFromCloud() {
+    const list = await fetchSubcollection("timetable", normalizeTimetableDoc);
+    if (!list) return null;
+    return list.sort(function(a, b) {
+        return String(a.startTime || "99:99").localeCompare(String(b.startTime || "99:99"));
+    });
+}
+
 async function syncChatsToCloud(chats) {
     const database = getDb();
     if (!database || !currentUser) return;
@@ -1149,6 +1202,9 @@ window.EasyThereFirebase = {
     syncRemindersToCloud: syncRemindersToCloud,
     deleteReminderFromCloud: deleteReminderFromCloud,
     fetchRemindersFromCloud: fetchRemindersFromCloud,
+    syncTimetableToCloud: syncTimetableToCloud,
+    deleteTimetableSlotFromCloud: deleteTimetableSlotFromCloud,
+    fetchTimetableFromCloud: fetchTimetableFromCloud,
     syncChatsToCloud: syncChatsToCloud,
     fetchChatsFromCloud: fetchChatsFromCloud,
     syncAiSettingsToCloud: syncAiSettingsToCloud,

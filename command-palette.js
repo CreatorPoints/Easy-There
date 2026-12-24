@@ -29,6 +29,7 @@
             events: safeParseJson("easy_there_calendar_events", {}),
             notes: safeParseJson("easy_there_notes", []),
             reminders: safeParseJson("easy_there_reminders", []),
+            timetable: safeParseJson("easy_there_timetable", []),
             memories: safeParseJson("easy_there_ai_memories", [])
         };
         const stamp = new Date().toISOString().slice(0, 10);
@@ -95,6 +96,13 @@
                 await window.EasyThereFirebase.syncRemindersToCloud(parsed.reminders, { allowDelete: true });
             }
         }
+        if (Array.isArray(parsed.timetable)) {
+            localStorage.setItem("easy_there_timetable", JSON.stringify(parsed.timetable));
+            if (window.EasyThereTimetable && window.EasyThereTimetable.reload) window.EasyThereTimetable.reload();
+            if (window.EasyThereFirebase && window.EasyThereFirebase.syncTimetableToCloud) {
+                await window.EasyThereFirebase.syncTimetableToCloud(parsed.timetable, { allowDelete: true });
+            }
+        }
         if (Array.isArray(parsed.memories)) {
             localStorage.setItem("easy_there_ai_memories", JSON.stringify(parsed.memories));
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncMemoriesToCloud) {
@@ -125,6 +133,7 @@
         const items = [
             { kind: "Nav", title: "To-Do List", meta: "/", run: function() { window.location.href = "/"; } },
             { kind: "Nav", title: "Tasks & Reminders", meta: "/tasks", run: function() { window.location.href = "/tasks"; } },
+            { kind: "Nav", title: "Timetable", meta: "/timetable", run: function() { window.location.href = "/timetable"; } },
             { kind: "Nav", title: "Projects Hub", meta: "/projects", run: function() { window.location.href = "/projects"; } },
             { kind: "Nav", title: "Notes & Docs", meta: "/notes", run: function() { window.location.href = "/notes"; } },
             { kind: "Nav", title: "Calendar", meta: "/calendar", run: function() { window.location.href = "/calendar"; } },
@@ -170,6 +179,16 @@
                 title: r.title || "Reminder",
                 meta: `${r.scheduleType || "daily"}${r.time ? ` • ${r.time}` : ""}${r.enabled === false ? " • paused" : ""}`,
                 run: function() { window.location.href = "/tasks"; }
+            });
+        });
+
+        const ttSlots = safeParseJson("easy_there_timetable", []);
+        (Array.isArray(ttSlots) ? ttSlots : []).forEach(function(s) {
+            items.push({
+                kind: "Timetable",
+                title: s.activity || "Activity",
+                meta: s.endTime ? `${s.startTime} - ${s.endTime}` : (s.startTime || ""),
+                run: function() { window.location.href = "/timetable"; }
             });
         });
 

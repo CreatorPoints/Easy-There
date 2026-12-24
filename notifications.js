@@ -806,14 +806,16 @@
             projects: "Projects updated",
             events: "Calendar updated",
             notes: "Notes updated",
-            reminders: "Tasks updated"
+            reminders: "Tasks updated",
+            timetable: "Timetable updated"
         };
         const urls = {
             todos: "/",
             projects: "/projects",
             events: "/calendar",
             notes: "/notes",
-            reminders: "/tasks"
+            reminders: "/tasks",
+            timetable: "/timetable"
         };
         if (!labels[subName]) return;
         notify({
