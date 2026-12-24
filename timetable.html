@@ -55,11 +55,17 @@
                 <div class="auth-topbar-slot"></div>
             </header>
             <main class="container timetable-container">
-                <h1>Timetable</h1>
-                <p class="subtitle">Your daily schedule — editable here or live via MCP.</p>
+                <div class="projects-header-row">
+                    <div>
+                        <h1>Timetable</h1>
+                        <p class="subtitle">Daily rhythm synced in real time across web and MCP.</p>
+                    </div>
+                    <button type="button" id="tt-toggle-form-btn" class="primary-btn">+ Add Slot</button>
+                </div>
                 <hr>
-                <div id="tt-now-banner" class="tt-now-banner hidden"></div>
-                <form id="tt-slot-form" class="rem-form-card">
+                <section id="tt-hero" class="tt-hero hidden"></section>
+                <section id="tt-summary-bar" class="tt-summary-bar hidden"></section>
+                <form id="tt-slot-form" class="rem-form-card tt-form-panel hidden">
                     <div class="rem-form-row">
                         <label class="field-mini-label" for="tt-start-input">Start</label>
                         <input id="tt-start-input" type="time" class="rem-time-field" aria-label="Start time" required value="06:00">
@@ -78,12 +84,13 @@
                             <option value="sleep">Sleep</option>
                         </select>
                         <input id="tt-notes-input" type="text" class="text-input rem-extra-field" aria-label="Slot notes" autocomplete="off">
-                        <button type="submit" id="tt-submit-btn" class="primary-btn">Add Slot</button>
-                        <button type="button" id="tt-cancel-btn" class="secondary-btn hidden">Cancel</button>
+                        <button type="submit" id="tt-submit-btn" class="primary-btn">Save Slot</button>
+                        <button type="button" id="tt-cancel-btn" class="secondary-btn">Cancel</button>
                     </div>
                     <div id="tt-form-error" class="calendar-form-error hidden"></div>
                 </form>
-                <div id="tt-list" class="tt-list"></div>
+                <div id="tt-filters" class="tt-filters hidden"></div>
+                <div id="tt-list" class="tt-timeline"></div>
             </main>
             <div class="ai-island-container" id="ai-island">
                 <div class="ai-island-card hidden" id="ai-island-card">

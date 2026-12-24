@@ -1,7 +1,29 @@
 (function() {
     const STORAGE_KEY = "easy_there_timetable";
     const ALLOWED_CATS = ["routine", "study", "break", "health", "meals", "leisure", "sleep"];
+    const CAT_LABELS = {
+        routine: "Routine",
+        study: "Study",
+        break: "Break",
+        health: "Health",
+        meals: "Meals",
+        leisure: "Leisure",
+        sleep: "Sleep"
+    };
+    const CAT_COLORS = {
+        routine: "#a3a3a3",
+        study: "#60a5fa",
+        break: "#fbbf24",
+        health: "#34d399",
+        meals: "#fb923c",
+        leisure: "#c084fc",
+        sleep: "#818cf8"
+    };
 
+    const toggleFormBtn = document.getElementById("tt-toggle-form-btn");
+    const heroEl = document.getElementById("tt-hero");
+    const summaryBarEl = document.getElementById("tt-summary-bar");
+    const filtersEl = document.getElementById("tt-filters");
     const form = document.getElementById("tt-slot-form");
     const startInput = document.getElementById("tt-start-input");
     const endInput = document.getElementById("tt-end-input");
@@ -11,10 +33,10 @@
     const submitBtn = document.getElementById("tt-submit-btn");
     const cancelBtn = document.getElementById("tt-cancel-btn");
     const formError = document.getElementById("tt-form-error");
-    const nowBanner = document.getElementById("tt-now-banner");
     const listEl = document.getElementById("tt-list");
 
     let editingId = null;
+    let activeCategory = "all";
 
     function makeSlotId() {
         if (window.crypto && crypto.getRandomValues) {
@@ -44,10 +66,29 @@
         return `${h12}:${min} ${suffix}`;
     }
 
-    function formatRange(slot) {
-        const s = format12h(slot.startTime);
-        const e = format12h(slot.endTime);
-        return e ? `${s} – ${e}` : s;
+    function formatDuration(mins) {
+        if (!Number.isFinite(mins) || mins <= 0) return "";
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        if (h > 0 && m > 0) return `${h}h ${m}m`;
+        if (h > 0) return `${h}h`;
+        return `${m}m`;
+    }
+
+    function getSlotDuration(slot) {
+        const s = timeToMinutes(slot.startTime);
+        const e = slot.endTime ? timeToMinutes(slot.endTime) : null;
+        if (s === null || e === null || e <= s) return 0;
+        return e - s;
+    }
+
+    function getDayPart(hhmm) {
+        const m = timeToMinutes(hhmm);
+        if (m === null) return "Day";
+        if (m < 720) return "Morning";
+        if (m < 1020) return "Afternoon";
+        if (m < 1260) return "Evening";
+        return "Night";
     }
 
     function normalizeSlot(raw) {
@@ -104,12 +145,20 @@
         }
     }
 
+    function openForm(show) {
+        if (!form) return;
+        form.classList.toggle("hidden", !show);
+        if (toggleFormBtn) {
+            toggleFormBtn.textContent = show ? "Close" : "+ Add Slot";
+        }
+    }
+
     function resetForm() {
         editingId = null;
         if (form) form.reset();
-        if (submitBtn) submitBtn.textContent = "Add Slot";
-        if (cancelBtn) cancelBtn.classList.add("hidden");
+        if (submitBtn) submitBtn.textContent = "Save Slot";
         showError("");
+        openForm(false);
     }
 
     function findActiveAndNext() {
@@ -117,6 +166,8 @@
         const mins = now.getHours() * 60 + now.getMinutes();
         let current = null;
         let next = null;
+        let elapsedPct = 0;
+        let remainingMins = 0;
 
         for (let i = 0; i < slots.length; i++) {
             const slot = slots[i];
@@ -126,6 +177,8 @@
             if (eM !== null && mins >= sM && mins < eM) {
                 current = slot;
                 next = slots[i + 1] || slots[0] || null;
+                elapsedPct = Math.max(0, Math.min(100, Math.round(((mins - sM) / (eM - sM)) * 100)));
+                remainingMins = eM - mins;
                 break;
             }
             if (sM > mins && !next) {
@@ -133,82 +186,300 @@
                 break;
             }
         }
-        if (!current && !next && slots.length > 0) {
-            current = slots[slots.length - 1];
-            next = slots[0];
+        if (!current && slots.length > 0) {
+            const last = slots[slots.length - 1];
+            const lastStart = timeToMinutes(last.startTime);
+            const firstStart = timeToMinutes(slots[0].startTime);
+            if ((lastStart !== null && mins >= lastStart) || (firstStart !== null && mins < firstStart)) {
+                current = last;
+                next = slots[0];
+            }
         }
-        return { current: current, next: next };
+        return {
+            current: current,
+            next: next,
+            elapsedPct: elapsedPct,
+            remainingMins: remainingMins,
+            nowMins: mins
+        };
     }
 
-    function renderBanner() {
-        if (!nowBanner) return;
-        nowBanner.textContent = "";
+    function renderHero() {
+        if (!heroEl) return;
+        heroEl.textContent = "";
         if (slots.length === 0) {
-            nowBanner.classList.add("hidden");
+            heroEl.classList.add("hidden");
             return;
         }
+        heroEl.classList.remove("hidden");
         const info = findActiveAndNext();
-        if (!info.current && !info.next) {
-            nowBanner.classList.add("hidden");
+
+        const currentCard = document.createElement("div");
+        currentCard.className = "tt-hero-card tt-hero-current";
+
+        const curTop = document.createElement("div");
+        curTop.className = "tt-hero-eyebrow";
+        const curDot = document.createElement("span");
+        curDot.className = "tt-dot";
+        curDot.style.backgroundColor = info.current ? CAT_COLORS[info.current.category] : "#60a5fa";
+        const curLbl = document.createElement("span");
+        curLbl.textContent = "Now";
+        curTop.appendChild(curDot);
+        curTop.appendChild(curLbl);
+        if (info.remainingMins > 0) {
+            const remSpan = document.createElement("span");
+            remSpan.className = "tt-hero-remaining";
+            remSpan.textContent = `${formatDuration(info.remainingMins)} left`;
+            curTop.appendChild(remSpan);
+        }
+
+        const curTitle = document.createElement("div");
+        curTitle.className = "tt-hero-title";
+        curTitle.textContent = info.current ? info.current.activity : "Free window";
+
+        const curMeta = document.createElement("div");
+        curMeta.className = "tt-hero-meta";
+        if (info.current) {
+            const rangeStr = info.current.endTime
+                ? `${format12h(info.current.startTime)} – ${format12h(info.current.endTime)}`
+                : format12h(info.current.startTime);
+            curMeta.textContent = `${rangeStr} • ${CAT_LABELS[info.current.category]}`;
+        } else {
+            curMeta.textContent = "Between scheduled blocks";
+        }
+
+        currentCard.appendChild(curTop);
+        currentCard.appendChild(curTitle);
+        currentCard.appendChild(curMeta);
+
+        if (info.current && info.current.endTime && info.remainingMins > 0) {
+            const track = document.createElement("div");
+            track.className = "tt-hero-progress";
+            const fill = document.createElement("div");
+            fill.className = "tt-hero-progress-fill";
+            fill.style.width = `${info.elapsedPct}%`;
+            fill.style.backgroundColor = CAT_COLORS[info.current.category];
+            track.appendChild(fill);
+            currentCard.appendChild(track);
+        }
+
+        const nextCard = document.createElement("div");
+        nextCard.className = "tt-hero-card tt-hero-next";
+
+        const nxtTop = document.createElement("div");
+        nxtTop.className = "tt-hero-eyebrow";
+        const nxtLbl = document.createElement("span");
+        nxtLbl.textContent = "Up Next";
+        nxtTop.appendChild(nxtLbl);
+
+        const nxtTitle = document.createElement("div");
+        nxtTitle.className = "tt-hero-title-sm";
+        nxtTitle.textContent = info.next ? info.next.activity : "End of day";
+
+        const nxtMeta = document.createElement("div");
+        nxtMeta.className = "tt-hero-meta";
+        if (info.next) {
+            const sM = timeToMinutes(info.next.startTime);
+            let untilStr = "";
+            if (sM !== null) {
+                let diff = sM - info.nowMins;
+                if (diff < 0) diff += 1440;
+                untilStr = ` • in ${formatDuration(diff)}`;
+            }
+            nxtMeta.textContent = `${format12h(info.next.startTime)}${untilStr}`;
+        }
+
+        nextCard.appendChild(nxtTop);
+        nextCard.appendChild(nxtTitle);
+        nextCard.appendChild(nxtMeta);
+
+        heroEl.appendChild(currentCard);
+        heroEl.appendChild(nextCard);
+    }
+
+    function renderSummaryBar() {
+        if (!summaryBarEl) return;
+        summaryBarEl.textContent = "";
+        const totals = {};
+        let grandTotal = 0;
+
+        slots.forEach(function(slot) {
+            const dur = getSlotDuration(slot);
+            if (dur > 0) {
+                totals[slot.category] = (totals[slot.category] || 0) + dur;
+                grandTotal += dur;
+            }
+        });
+
+        if (grandTotal <= 0) {
+            summaryBarEl.classList.add("hidden");
             return;
         }
-        nowBanner.classList.remove("hidden");
+        summaryBarEl.classList.remove("hidden");
 
-        if (info.current) {
-            const curWrap = document.createElement("div");
-            curWrap.className = "tt-banner-item";
-            const lbl = document.createElement("span");
-            lbl.className = "tt-banner-label";
-            lbl.textContent = "Now";
-            const val = document.createElement("span");
-            val.className = "tt-banner-value";
-            val.textContent = `${info.current.activity} (${formatRange(info.current)})`;
-            curWrap.appendChild(lbl);
-            curWrap.appendChild(val);
-            nowBanner.appendChild(curWrap);
-        }
+        const topRow = document.createElement("div");
+        topRow.className = "tt-summary-head";
+        const label = document.createElement("span");
+        label.className = "tt-summary-label";
+        label.textContent = `${slots.length} blocks • ${formatDuration(grandTotal)} planned`;
+        const studyMins = totals.study || 0;
+        const studySpan = document.createElement("span");
+        studySpan.className = "tt-summary-highlight";
+        studySpan.textContent = studyMins > 0 ? `${formatDuration(studyMins)} study` : "";
+        topRow.appendChild(label);
+        if (studyMins > 0) topRow.appendChild(studySpan);
 
-        if (info.next && info.next !== info.current) {
-            const nxtWrap = document.createElement("div");
-            nxtWrap.className = "tt-banner-item";
-            const lbl = document.createElement("span");
-            lbl.className = "tt-banner-label";
-            lbl.textContent = "Next";
-            const val = document.createElement("span");
-            val.className = "tt-banner-value";
-            val.textContent = `${info.next.activity} (${formatRange(info.next)})`;
-            nxtWrap.appendChild(lbl);
-            nxtWrap.appendChild(val);
-            nowBanner.appendChild(nxtWrap);
+        const bar = document.createElement("div");
+        bar.className = "tt-dist-bar";
+        Object.entries(totals).sort(function(a, b) { return b[1] - a[1]; }).forEach(function([cat, mins]) {
+            const seg = document.createElement("div");
+            seg.className = "tt-dist-seg";
+            seg.style.width = `${(mins / grandTotal) * 100}%`;
+            seg.style.backgroundColor = CAT_COLORS[cat] || "#525252";
+            seg.title = `${CAT_LABELS[cat]}: ${formatDuration(mins)}`;
+            bar.appendChild(seg);
+        });
+
+        const legend = document.createElement("div");
+        legend.className = "tt-dist-legend";
+        Object.entries(totals).sort(function(a, b) { return b[1] - a[1]; }).forEach(function([cat, mins]) {
+            const item = document.createElement("span");
+            item.className = "tt-legend-item";
+            const dot = document.createElement("span");
+            dot.className = "tt-dot";
+            dot.style.backgroundColor = CAT_COLORS[cat];
+            const txt = document.createElement("span");
+            txt.textContent = `${CAT_LABELS[cat]} ${formatDuration(mins)}`;
+            item.appendChild(dot);
+            item.appendChild(txt);
+            legend.appendChild(item);
+        });
+
+        summaryBarEl.appendChild(topRow);
+        summaryBarEl.appendChild(bar);
+        summaryBarEl.appendChild(legend);
+    }
+
+    function renderFilters() {
+        if (!filtersEl) return;
+        filtersEl.textContent = "";
+        if (slots.length === 0) {
+            filtersEl.classList.add("hidden");
+            return;
         }
+        filtersEl.classList.remove("hidden");
+
+        const counts = {};
+        slots.forEach(function(s) {
+            counts[s.category] = (counts[s.category] || 0) + 1;
+        });
+
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = `tt-filter-chip${activeCategory === "all" ? " active" : ""}`;
+        allBtn.textContent = `All (${slots.length})`;
+        allBtn.addEventListener("click", function() {
+            activeCategory = "all";
+            renderFilters();
+            renderList();
+        });
+        filtersEl.appendChild(allBtn);
+
+        ALLOWED_CATS.forEach(function(cat) {
+            if (!counts[cat]) return;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `tt-filter-chip${activeCategory === cat ? " active" : ""}`;
+            const dot = document.createElement("span");
+            dot.className = "tt-dot";
+            dot.style.backgroundColor = CAT_COLORS[cat];
+            const txt = document.createElement("span");
+            txt.textContent = `${CAT_LABELS[cat]} (${counts[cat]})`;
+            btn.appendChild(dot);
+            btn.appendChild(txt);
+            btn.addEventListener("click", function() {
+                activeCategory = cat;
+                renderFilters();
+                renderList();
+            });
+            filtersEl.appendChild(btn);
+        });
     }
 
     function renderList() {
         if (!listEl) return;
         listEl.textContent = "";
-        renderBanner();
+        renderHero();
+        renderSummaryBar();
+        renderFilters();
 
         if (slots.length === 0) {
             const empty = document.createElement("div");
             empty.className = "projects-empty";
-            empty.textContent = "No timetable slots yet. Add one above or ask your MCP agent to populate it.";
+            empty.textContent = "No timetable slots yet. Click + Add Slot or populate it via MCP.";
+            listEl.appendChild(empty);
+            return;
+        }
+
+        const filtered = activeCategory === "all"
+            ? slots
+            : slots.filter(function(s) { return s.category === activeCategory; });
+
+        if (filtered.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "projects-empty";
+            empty.textContent = "No slots in this category.";
             listEl.appendChild(empty);
             return;
         }
 
         const activeInfo = findActiveAndNext();
+        let lastPart = "";
 
-        slots.forEach(function(slot) {
+        filtered.forEach(function(slot) {
+            const part = getDayPart(slot.startTime);
+            if (activeCategory === "all" && part !== lastPart) {
+                lastPart = part;
+                const heading = document.createElement("div");
+                heading.className = "tt-group-heading";
+                heading.textContent = part;
+                listEl.appendChild(heading);
+            }
+
             const isNow = activeInfo.current && activeInfo.current.id === slot.id;
-            const row = document.createElement("div");
-            row.className = `tt-row cat-${slot.category}${isNow ? " is-now" : ""}`;
+            const dur = getSlotDuration(slot);
+
+            const item = document.createElement("div");
+            item.className = `tt-item${isNow ? " is-now" : ""}`;
 
             const timeCol = document.createElement("div");
-            timeCol.className = "tt-time-col";
-            timeCol.textContent = formatRange(slot);
+            timeCol.className = "tt-tl-time";
+            const startEl = document.createElement("span");
+            startEl.className = "tt-tl-start";
+            startEl.textContent = format12h(slot.startTime);
+            timeCol.appendChild(startEl);
+            if (slot.endTime) {
+                const endEl = document.createElement("span");
+                endEl.className = "tt-tl-end";
+                endEl.textContent = format12h(slot.endTime);
+                timeCol.appendChild(endEl);
+            }
 
-            const bodyCol = document.createElement("div");
-            bodyCol.className = "tt-body-col";
+            const railCol = document.createElement("div");
+            railCol.className = "tt-tl-rail";
+            const node = document.createElement("span");
+            node.className = "tt-tl-node";
+            node.style.backgroundColor = CAT_COLORS[slot.category];
+            if (isNow) {
+                node.style.boxShadow = `0 0 0 4px rgba(96, 165, 250, 0.25)`;
+            }
+            railCol.appendChild(node);
+
+            const card = document.createElement("div");
+            card.className = `tt-card cat-${slot.category}`;
+
+            const body = document.createElement("div");
+            body.className = "tt-card-main";
 
             const titleRow = document.createElement("div");
             titleRow.className = "tt-title-row";
@@ -216,30 +487,42 @@
             const actEl = document.createElement("span");
             actEl.className = "tt-activity";
             actEl.textContent = slot.activity;
-
-            const pill = document.createElement("span");
-            pill.className = `tt-cat-pill cat-${slot.category}`;
-            pill.textContent = slot.category;
-
             titleRow.appendChild(actEl);
-            titleRow.appendChild(pill);
+
             if (isNow) {
                 const nowTag = document.createElement("span");
                 nowTag.className = "tt-now-tag";
                 nowTag.textContent = "Now";
                 titleRow.appendChild(nowTag);
             }
-            bodyCol.appendChild(titleRow);
+
+            const metaRow = document.createElement("div");
+            metaRow.className = "tt-meta-row";
+
+            const pill = document.createElement("span");
+            pill.className = "tt-cat-pill";
+            pill.textContent = CAT_LABELS[slot.category];
+            metaRow.appendChild(pill);
+
+            if (dur > 0) {
+                const durPill = document.createElement("span");
+                durPill.className = "tt-dur-pill";
+                durPill.textContent = formatDuration(dur);
+                metaRow.appendChild(durPill);
+            }
+
+            body.appendChild(titleRow);
+            body.appendChild(metaRow);
 
             if (slot.notes) {
                 const noteEl = document.createElement("div");
                 noteEl.className = "tt-notes";
                 noteEl.textContent = slot.notes;
-                bodyCol.appendChild(noteEl);
+                body.appendChild(noteEl);
             }
 
-            const actionsCol = document.createElement("div");
-            actionsCol.className = "rem-card-actions";
+            const actions = document.createElement("div");
+            actions.className = "tt-card-actions";
 
             const editBtn = document.createElement("button");
             editBtn.type = "button";
@@ -252,9 +535,9 @@
                 if (activityInput) activityInput.value = slot.activity;
                 if (categorySelect) categorySelect.value = slot.category;
                 if (notesInput) notesInput.value = slot.notes || "";
-                if (submitBtn) submitBtn.textContent = "Save Slot";
-                if (cancelBtn) cancelBtn.classList.remove("hidden");
+                if (submitBtn) submitBtn.textContent = "Update Slot";
                 showError("");
+                openForm(true);
                 if (activityInput) activityInput.focus();
             });
 
@@ -272,13 +555,30 @@
                 renderList();
             });
 
-            actionsCol.appendChild(editBtn);
-            actionsCol.appendChild(delBtn);
+            actions.appendChild(editBtn);
+            actions.appendChild(delBtn);
 
-            row.appendChild(timeCol);
-            row.appendChild(bodyCol);
-            row.appendChild(actionsCol);
-            listEl.appendChild(row);
+            card.appendChild(body);
+            card.appendChild(actions);
+
+            item.appendChild(timeCol);
+            item.appendChild(railCol);
+            item.appendChild(card);
+            listEl.appendChild(item);
+        });
+    }
+
+    if (toggleFormBtn) {
+        toggleFormBtn.addEventListener("click", function() {
+            const isHidden = form && form.classList.contains("hidden");
+            if (isHidden) {
+                editingId = null;
+                if (submitBtn) submitBtn.textContent = "Save Slot";
+                openForm(true);
+                if (activityInput) activityInput.focus();
+            } else {
+                resetForm();
+            }
         });
     }
 
@@ -333,7 +633,9 @@
     }
 
     renderList();
-    setInterval(renderBanner, 60000);
+    setInterval(function() {
+        renderHero();
+    }, 30000);
 
     if (window.EasyThereFirebase) {
         window.EasyThereFirebase.onUserChanged(async function(user) {
