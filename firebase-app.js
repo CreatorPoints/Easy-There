@@ -21,7 +21,8 @@ const knownSubDocs = {
     projects: new Map(),
     events: new Map(),
     memories: new Map(),
-    notes: new Map()
+    notes: new Map(),
+    reminders: new Map()
 };
 const hydratedSubcollections = new Set();
 
@@ -124,6 +125,35 @@ function normalizeMemoryDoc(mem) {
         text: String(mem?.text || "").trim(),
         createdAt: mem?.createdAt || new Date().toISOString(),
         updatedAt: mem?.updatedAt || new Date().toISOString()
+    };
+}
+
+function normalizeReminderDoc(rem) {
+    const id = rem && rem.id ? String(rem.id) : makeClientId("rem");
+    const scheduleType = ["daily", "weekly", "monthly", "dates"].includes(rem?.scheduleType) ? rem.scheduleType : "daily";
+    const daysOfWeek = Array.isArray(rem?.daysOfWeek)
+        ? Array.from(new Set(rem.daysOfWeek.map(Number).filter(function(n) { return Number.isInteger(n) && n >= 0 && n <= 6; }))).sort(function(a, b) { return a - b; })
+        : [];
+    const dayOfMonth = Number.isInteger(Number(rem?.dayOfMonth)) && Number(rem.dayOfMonth) >= 1 && Number(rem.dayOfMonth) <= 31
+        ? Number(rem.dayOfMonth)
+        : 1;
+    const dates = Array.isArray(rem?.dates)
+        ? Array.from(new Set(rem.dates.map(function(s) { return String(s || "").trim(); }).filter(function(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s); }))).sort()
+        : [];
+    return {
+        id: id,
+        title: String(rem?.title || "Reminder").trim() || "Reminder",
+        scheduleType: scheduleType,
+        daysOfWeek: scheduleType === "weekly" ? daysOfWeek : [],
+        dayOfMonth: scheduleType === "monthly" ? dayOfMonth : 1,
+        dates: scheduleType === "dates" ? dates : [],
+        time: typeof rem?.time === "string" ? rem.time.trim() : "",
+        notes: typeof rem?.notes === "string" ? rem.notes : "",
+        url: typeof rem?.url === "string" ? rem.url : "",
+        enabled: rem?.enabled !== false,
+        lastCompletedDate: typeof rem?.lastCompletedDate === "string" ? rem.lastCompletedDate : "",
+        createdAt: rem?.createdAt || new Date().toISOString(),
+        updatedAt: rem?.updatedAt || new Date().toISOString()
     };
 }
 
@@ -391,6 +421,24 @@ function startRealtimeUserSync(user) {
             }
             if (isRemoteUpdate && window.EasyThereNotifications && window.EasyThereNotifications.notifyAgentUpdate) {
                 window.EasyThereNotifications.notifyAgentUpdate("notes", sorted.length);
+            }
+        }
+    });
+
+    attachSubcollectionListener(database, user, "reminders", function(docs, isRemoteUpdate) {
+        const sorted = docs.slice().sort(function(a, b) {
+            return String(a.time || "99:99").localeCompare(String(b.time || "99:99"));
+        });
+        const nextStr = JSON.stringify(sorted);
+        if (nextStr !== localStorage.getItem("easy_there_reminders")) {
+            try {
+                localStorage.setItem("easy_there_reminders", nextStr);
+            } catch (e) {}
+            if (window.EasyThereTasks && window.EasyThereTasks.reload) {
+                window.EasyThereTasks.reload();
+            }
+            if (isRemoteUpdate && window.EasyThereNotifications && window.EasyThereNotifications.notifyAgentUpdate) {
+                window.EasyThereNotifications.notifyAgentUpdate("reminders", sorted.length);
             }
         }
     });
@@ -780,6 +828,23 @@ async function fetchNotesFromCloud() {
     });
 }
 
+async function syncRemindersToCloud(reminders, options) {
+    const list = Array.isArray(reminders) ? reminders.map(normalizeReminderDoc) : [];
+    await diffSyncSubcollection("reminders", list, options);
+}
+
+async function deleteReminderFromCloud(id) {
+    await deleteSubdoc("reminders", id);
+}
+
+async function fetchRemindersFromCloud() {
+    const list = await fetchSubcollection("reminders", normalizeReminderDoc);
+    if (!list) return null;
+    return list.sort(function(a, b) {
+        return String(a.time || "99:99").localeCompare(String(b.time || "99:99"));
+    });
+}
+
 async function syncChatsToCloud(chats) {
     const database = getDb();
     if (!database || !currentUser) return;
@@ -1081,6 +1146,9 @@ window.EasyThereFirebase = {
     syncNotesToCloud: syncNotesToCloud,
     deleteNoteFromCloud: deleteNoteFromCloud,
     fetchNotesFromCloud: fetchNotesFromCloud,
+    syncRemindersToCloud: syncRemindersToCloud,
+    deleteReminderFromCloud: deleteReminderFromCloud,
+    fetchRemindersFromCloud: fetchRemindersFromCloud,
     syncChatsToCloud: syncChatsToCloud,
     fetchChatsFromCloud: fetchChatsFromCloud,
     syncAiSettingsToCloud: syncAiSettingsToCloud,

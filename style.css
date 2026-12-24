@@ -4671,3 +4671,163 @@ h2 {
         width: min(340px, 92vw);
     }
 }
+
+.tasks-container {
+    max-width: 820px;
+}
+
+.rem-form-card {
+    background-color: #161616;
+    border: 1px solid #262626;
+    border-radius: 12px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.rem-form-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.rem-title-field {
+    flex: 1;
+    min-width: 190px;
+}
+
+.rem-time-field,
+.rem-num-input,
+.rem-date-input {
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid #2a2a2a;
+    background-color: #121212;
+    color: #e5e5e5;
+    font-family: inherit;
+    font-size: 0.85rem;
+}
+
+.rem-num-input {
+    width: 72px;
+}
+
+.rem-picker-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.rem-weekday-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.rem-day-pill {
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid #2a2a2a;
+    background-color: #121212;
+    color: #a3a3a3;
+    font-size: 0.78rem;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.rem-day-pill.active {
+    background-color: #2563eb;
+    border-color: #3b82f6;
+    color: #ffffff;
+}
+
+.rem-dates-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.rem-extra-field {
+    flex: 1;
+    min-width: 160px;
+}
+
+.rem-filter-bar {
+    display: inline-flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 9px;
+    background-color: #141414;
+    border: 1px solid #242424;
+    margin-bottom: 14px;
+}
+
+.rem-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.rem-card {
+    background-color: #161616;
+    border: 1px solid #262626;
+    border-radius: 10px;
+    padding: 14px 16px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.rem-card.paused {
+    opacity: 0.62;
+}
+
+.rem-card.done-today .rem-card-title {
+    text-decoration: line-through;
+    color: #888888;
+}
+
+.rem-card-left {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    flex: 1;
+    min-width: 220px;
+}
+
+.rem-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+
+.rem-card-title {
+    font-size: 0.94rem;
+    font-weight: 500;
+    color: #f5f5f5;
+}
+
+.rem-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.rem-card-notes {
+    font-size: 0.8rem;
+    color: #a3a3a3;
+}
+
+.rem-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}

@@ -49,11 +49,12 @@ async function runScheduledPushSweep(projectId, accessToken) {
         if (!uid) continue;
         const uidEnc = encodeURIComponent(uid);
 
-        const [subs, eventDocs, todoDocs, projDocs, logDoc] = await Promise.all([
+        const [subs, eventDocs, todoDocs, projDocs, remDocs, logDoc] = await Promise.all([
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/push_subscriptions`),
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/events`),
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/todos`),
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`),
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/reminders`),
             fsHelper.getDoc(projectId, accessToken, `users/${uidEnc}/notification_log/cron`)
         ]);
 
@@ -107,6 +108,31 @@ async function runScheduledPushSweep(projectId, accessToken) {
                 });
             }
         }
+
+        const [ty, tm, td] = todayStr.split('-').map(Number);
+        const todayUtc = new Date(Date.UTC(ty, tm - 1, td));
+        const todayDow = todayUtc.getUTCDay();
+        remDocs.map(d => d.data).forEach(rem => {
+            if (!rem || rem.enabled === false || rem.lastCompletedDate === todayStr) return;
+            const rType = rem.scheduleType || 'daily';
+            let matches = false;
+            if (rType === 'daily') matches = true;
+            else if (rType === 'weekly') matches = Array.isArray(rem.daysOfWeek) && rem.daysOfWeek.map(Number).includes(todayDow);
+            else if (rType === 'monthly') matches = Number(rem.dayOfMonth) === td;
+            else if (rType === 'dates') matches = Array.isArray(rem.dates) && rem.dates.includes(todayStr);
+            if (!matches) return;
+            const key = `rem_${rem.id}_${todayStr}`;
+            if (!sentKeys.has(key)) {
+                sentKeys.add(key);
+                payloads.push({
+                    title: `Reminder: ${rem.title}`,
+                    body: rem.time ? `Scheduled for ${rem.time}` : (rem.notes || 'Scheduled for today'),
+                    url: '/tasks',
+                    tag: key,
+                    category: 'due'
+                });
+            }
+        });
 
         for (const payload of payloads) {
             const res = await webPush.sendPushToUser(uid, payload, projectId, accessToken);

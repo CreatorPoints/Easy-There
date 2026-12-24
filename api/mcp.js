@@ -9,6 +9,7 @@ const READ_ONLY_TOOLS = new Set([
     'list_memories',
     'list_notes',
     'get_note',
+    'list_reminders',
     'get_agenda',
     'search_all'
 ]);
@@ -18,6 +19,37 @@ const ALLOWED_PRIORITIES = new Set(['low', 'medium', 'high']);
 const ALLOWED_COLORS = new Set(['default', 'blue', 'green', 'purple', 'coral']);
 const ALLOWED_RECURRENCE = new Set(['none', 'daily', 'weekly', 'monthly']);
 const ALLOWED_TASK_STAGES = new Set(['todo', 'in_progress', 'done']);
+const ALLOWED_REMINDER_TYPES = new Set(['daily', 'weekly', 'monthly', 'dates']);
+
+function reminderMatchesDate(rem, dateStr) {
+    if (!rem || rem.enabled === false || !fsHelper.isValidCalendarDate(dateStr)) return false;
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    const type = rem.scheduleType || 'daily';
+    if (type === 'daily') return true;
+    if (type === 'weekly') {
+        const days = Array.isArray(rem.daysOfWeek) ? rem.daysOfWeek.map(Number) : [];
+        return days.includes(dt.getUTCDay());
+    }
+    if (type === 'monthly') {
+        return Number(rem.dayOfMonth) === d;
+    }
+    if (type === 'dates') {
+        return Array.isArray(rem.dates) && rem.dates.includes(dateStr);
+    }
+    return false;
+}
+
+function normalizeReminderTime(val) {
+    const s = String(val || '').trim();
+    if (!s) return '';
+    const m = s.match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) throw new Error('time must be valid 24h HH:MM or empty string');
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) throw new Error('time must be valid 24h HH:MM');
+    return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
 
 function nextRecurrenceDate(dateStr, recurrence) {
     if (!fsHelper.isValidCalendarDate(dateStr) || !recurrence || recurrence === 'none') return '';
@@ -441,6 +473,81 @@ const TOOLS = [
                 query: { type: 'string' }
             },
             required: ['query']
+        }
+    },
+    {
+        name: 'list_reminders',
+        description: 'List recurring/scheduled Tasks reminders (daily, weekly weekdays, monthly, or specific dates).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                enabled: { type: 'boolean' },
+                date: { type: 'string', description: 'Optional YYYY-MM-DD to filter reminders matching that date' }
+            }
+        }
+    },
+    {
+        name: 'add_reminder',
+        description: 'Create a scheduled Task reminder (daily, weekly on weekdays 0=Sun..6=Sat, monthly on dayOfMonth 1..31, or specific YYYY-MM-DD dates).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                title: { type: 'string' },
+                scheduleType: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'dates'] },
+                daysOfWeek: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 }, description: '0=Sun..6=Sat (for weekly)' },
+                dayOfMonth: { type: 'integer', minimum: 1, maximum: 31, description: 'Day of month (for monthly)' },
+                dates: { type: 'array', items: { type: 'string' }, description: 'YYYY-MM-DD list (for dates)' },
+                time: { type: 'string', description: 'Optional 24h HH:MM reminder time' },
+                notes: { type: 'string' },
+                url: { type: 'string' },
+                enabled: { type: 'boolean' }
+            },
+            required: ['title', 'scheduleType']
+        }
+    },
+    {
+        name: 'update_reminder',
+        description: 'Update an existing scheduled Task reminder by strict id (rem_...).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'string', description: 'Reminder ID (rem_...)' },
+                title: { type: 'string' },
+                scheduleType: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'dates'] },
+                daysOfWeek: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 } },
+                dayOfMonth: { type: 'integer', minimum: 1, maximum: 31 },
+                dates: { type: 'array', items: { type: 'string' } },
+                time: { type: 'string' },
+                notes: { type: 'string' },
+                url: { type: 'string' },
+                enabled: { type: 'boolean' },
+                lastCompletedDate: { type: 'string', description: 'YYYY-MM-DD or empty string' }
+            },
+            required: ['id']
+        }
+    },
+    {
+        name: 'toggle_reminder',
+        description: 'Enable/pause a scheduled Task reminder or mark it done for a date by strict id.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'string', description: 'Reminder ID (rem_...)' },
+                enabled: { type: 'boolean' },
+                completedDate: { type: 'string', description: 'Optional YYYY-MM-DD to mark done for that date' }
+            },
+            required: ['id']
+        }
+    },
+    {
+        name: 'delete_reminder',
+        description: 'Delete a scheduled Task reminder by strict id.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'string', description: 'Reminder ID (rem_...)' }
+            },
+            required: ['id']
         }
     },
     {
@@ -969,12 +1076,118 @@ async function executeTool(name, args, ctx) {
         return { ok: true, deletedId: args.id };
     }
 
+    if (name === 'list_reminders') {
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/reminders`);
+        let items = docs.map(d => ({ ...(d.data || {}), id: d.id }));
+        if (typeof args.enabled === 'boolean') items = items.filter(r => (r.enabled !== false) === args.enabled);
+        if (args.date) {
+            if (!fsHelper.isValidCalendarDate(args.date)) throw new Error('Invalid date');
+            items = items.filter(r => reminderMatchesDate(r, args.date));
+        }
+        items.sort((a, b) => String(a.time || '99:99').localeCompare(String(b.time || '99:99')));
+        return { reminders: items, total: docs.length };
+    }
+
+    if (name === 'add_reminder') {
+        const title = String(args.title || '').trim().slice(0, 200);
+        if (!title) throw new Error('Reminder title is required');
+        const scheduleType = ALLOWED_REMINDER_TYPES.has(args.scheduleType) ? args.scheduleType : 'daily';
+        const daysOfWeek = Array.isArray(args.daysOfWeek)
+            ? Array.from(new Set(args.daysOfWeek.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))).sort((a, b) => a - b)
+            : [];
+        if (scheduleType === 'weekly' && daysOfWeek.length === 0) {
+            throw new Error('daysOfWeek (0=Sun..6=Sat) is required for weekly reminders');
+        }
+        const dayOfMonth = Number.isInteger(Number(args.dayOfMonth)) && Number(args.dayOfMonth) >= 1 && Number(args.dayOfMonth) <= 31
+            ? Number(args.dayOfMonth)
+            : 1;
+        const dates = Array.isArray(args.dates)
+            ? Array.from(new Set(args.dates.map(s => String(s || '').trim()).filter(fsHelper.isValidCalendarDate))).sort()
+            : [];
+        if (scheduleType === 'dates' && dates.length === 0) {
+            throw new Error('At least one valid YYYY-MM-DD date is required for dates scheduleType');
+        }
+        const id = fsHelper.makeId('rem');
+        const reminder = {
+            id,
+            title,
+            scheduleType,
+            daysOfWeek: scheduleType === 'weekly' ? daysOfWeek : [],
+            dayOfMonth: scheduleType === 'monthly' ? dayOfMonth : 1,
+            dates: scheduleType === 'dates' ? dates : [],
+            time: normalizeReminderTime(args.time),
+            notes: typeof args.notes === 'string' ? args.notes.trim().slice(0, 2000) : '',
+            url: fsHelper.sanitizeHttpUrl(args.url),
+            enabled: typeof args.enabled === 'boolean' ? args.enabled : true,
+            lastCompletedDate: '',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+        };
+        await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/reminders/${encodeURIComponent(id)}`, reminder);
+        return { ok: true, reminder };
+    }
+
+    if (name === 'update_reminder') {
+        if (!args.id) throw new Error('id is required');
+        const existing = await fsHelper.getDoc(projectId, accessToken, `users/${uidEnc}/reminders/${encodeURIComponent(args.id)}`);
+        if (!existing) throw new Error('Reminder not found');
+        const updates = { updatedAt: new Date().toISOString() };
+        if (typeof args.title === 'string' && args.title.trim()) updates.title = args.title.trim().slice(0, 200);
+        if (ALLOWED_REMINDER_TYPES.has(args.scheduleType)) updates.scheduleType = args.scheduleType;
+        if (Array.isArray(args.daysOfWeek)) {
+            updates.daysOfWeek = Array.from(new Set(args.daysOfWeek.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))).sort((a, b) => a - b);
+        }
+        if (args.dayOfMonth !== undefined) {
+            const dom = Number(args.dayOfMonth);
+            if (!Number.isInteger(dom) || dom < 1 || dom > 31) throw new Error('dayOfMonth must be 1..31');
+            updates.dayOfMonth = dom;
+        }
+        if (Array.isArray(args.dates)) {
+            updates.dates = Array.from(new Set(args.dates.map(s => String(s || '').trim()).filter(fsHelper.isValidCalendarDate))).sort();
+        }
+        if (typeof args.time === 'string') updates.time = normalizeReminderTime(args.time);
+        if (typeof args.notes === 'string') updates.notes = args.notes.trim().slice(0, 2000);
+        if (typeof args.url === 'string') updates.url = fsHelper.sanitizeHttpUrl(args.url);
+        if (typeof args.enabled === 'boolean') updates.enabled = args.enabled;
+        if (typeof args.lastCompletedDate === 'string') {
+            if (args.lastCompletedDate && !fsHelper.isValidCalendarDate(args.lastCompletedDate)) throw new Error('Invalid lastCompletedDate');
+            updates.lastCompletedDate = args.lastCompletedDate;
+        }
+        const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/reminders/${encodeURIComponent(args.id)}`, updates, existing.updateTime);
+        return { ok: true, reminder: saved.data };
+    }
+
+    if (name === 'toggle_reminder') {
+        if (!args.id) throw new Error('id is required');
+        const existing = await fsHelper.getDoc(projectId, accessToken, `users/${uidEnc}/reminders/${encodeURIComponent(args.id)}`);
+        if (!existing) throw new Error('Reminder not found');
+        const updates = { updatedAt: new Date().toISOString() };
+        if (typeof args.enabled === 'boolean') {
+            updates.enabled = args.enabled;
+        } else if (typeof args.completedDate === 'string') {
+            if (args.completedDate && !fsHelper.isValidCalendarDate(args.completedDate)) throw new Error('Invalid completedDate');
+            updates.lastCompletedDate = existing.data.lastCompletedDate === args.completedDate ? '' : args.completedDate;
+        } else {
+            updates.enabled = existing.data.enabled === false;
+        }
+        const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/reminders/${encodeURIComponent(args.id)}`, updates, existing.updateTime);
+        return { ok: true, reminder: saved.data };
+    }
+
+    if (name === 'delete_reminder') {
+        if (!args.id) throw new Error('id is required');
+        const deleted = await fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/reminders/${encodeURIComponent(args.id)}`);
+        if (!deleted) throw new Error('Reminder not found');
+        return { ok: true, deletedId: args.id };
+    }
+
     if (name === 'get_agenda') {
         const refDate = args.date && fsHelper.isValidCalendarDate(args.date) ? args.date : new Date().toISOString().slice(0, 10);
-        const [eventDocs, todoDocs, projDocs] = await Promise.all([
+        const [eventDocs, todoDocs, projDocs, remDocs] = await Promise.all([
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/events`),
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/todos`),
-            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`)
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`),
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/reminders`)
         ]);
         const todayEvents = eventDocs.map(d => d.data).filter(e => e.date === refDate);
         const priorityTodos = todoDocs.map(d => d.data).filter(t =>
@@ -996,23 +1209,27 @@ async function executeTool(name, args, ctx) {
                 }
             });
         });
+        const dueReminders = remDocs.map(d => ({ ...(d.data || {}), id: d.id }))
+            .filter(r => reminderMatchesDate(r, refDate) && r.lastCompletedDate !== refDate);
         return {
             date: refDate,
             events: todayEvents,
             priorityTodos,
-            priorityProjectTasks: projectTasksDue
+            priorityProjectTasks: projectTasksDue,
+            reminders: dueReminders
         };
     }
 
     if (name === 'search_all') {
         const q = String(args.query || '').trim().toLowerCase();
         if (!q) throw new Error('query is required');
-        const [todoDocs, projDocs, eventDocs, memDocs, noteDocs] = await Promise.all([
+        const [todoDocs, projDocs, eventDocs, memDocs, noteDocs, remDocs] = await Promise.all([
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/todos`),
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/projects`),
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/events`),
             fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/memories`),
-            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/notes`)
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/notes`),
+            fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/reminders`)
         ]);
 
         const todos = todoDocs.map(d => d.data).filter(t => String(t.text || '').toLowerCase().includes(q));
@@ -1042,8 +1259,11 @@ async function executeTool(name, args, ctx) {
             String(n.content || '').toLowerCase().includes(q) ||
             (Array.isArray(n.tags) && n.tags.some(t => String(t).toLowerCase().includes(q)))
         ).map(n => ({ id: n.id, title: n.title, folder: n.folder || 'General' }));
+        const reminders = remDocs.map(d => ({ ...(d.data || {}), id: d.id })).filter(r =>
+            String(r.title || '').toLowerCase().includes(q) || String(r.notes || '').toLowerCase().includes(q)
+        );
 
-        return { query: args.query, todos, projects, projectTasks, events, memories, notes };
+        return { query: args.query, todos, projects, projectTasks, events, memories, notes, reminders };
     }
 
     if (name === 'batch_mutate') {
@@ -1107,6 +1327,9 @@ function buildMcpPushPayload(toolName, output) {
     if ((toolName === 'create_note' || toolName === 'update_note') && output.note) {
         return { title: 'Agent updated Note', body: output.note.title, url: `/notes?id=${encodeURIComponent(output.note.id)}`, tag: `mcp_note_${output.note.id}`, category: 'agent' };
     }
+    if ((toolName === 'add_reminder' || toolName === 'update_reminder' || toolName === 'toggle_reminder') && output.reminder) {
+        return { title: 'Agent updated Task reminder', body: output.reminder.title, url: '/tasks', tag: `mcp_rem_${output.reminder.id}`, category: 'agent' };
+    }
     if (toolName === 'batch_mutate' && Array.isArray(output.results)) {
         return { title: 'Agent batch update', body: `Completed ${output.results.length} workspace update(s).`, url: '/', tag: `mcp_batch_${Date.now()}`, category: 'agent' };
     }
@@ -1141,7 +1364,7 @@ async function handleJsonRpcMessage(msg, ctx) {
                     prompts: { listChanged: false }
                 },
                 serverInfo: { name: 'easy-there-mcp', version: '2.0.0' },
-                instructions: 'Always use strict YYYY-MM-DD calendar dates, 24h HH:MM times, and IANA timezone strings (e.g. Asia/Kolkata, UTC). Prefer immutable IDs (todo_..., evt_..., mem_..., proj_..., task_..., note_...) or project slugs over titles. On projects and notes, use appendNotes/appendContent instead of overwriting full Markdown unless intentionally replacing all content. Prefer archive_project over delete_project.'
+                instructions: 'Always use strict YYYY-MM-DD calendar dates, 24h HH:MM times, and IANA timezone strings (e.g. Asia/Kolkata, UTC). Prefer immutable IDs (todo_..., rem_..., evt_..., mem_..., proj_..., task_..., note_...) or project slugs over titles. On projects and notes, use appendNotes/appendContent instead of overwriting full Markdown unless intentionally replacing all content. Prefer archive_project over delete_project. Use list_reminders/add_reminder/update_reminder/toggle_reminder/delete_reminder for recurring or date-scheduled Tasks reminders.'
             }
         };
     }
@@ -1242,7 +1465,8 @@ async function handleJsonRpcMessage(msg, ctx) {
             { uri: 'easythere://projects', name: 'Projects Summary', mimeType: 'application/json' },
             { uri: 'easythere://events', name: 'Calendar Events', mimeType: 'application/json' },
             { uri: 'easythere://memories', name: 'AI Memories', mimeType: 'application/json' },
-            { uri: 'easythere://notes', name: 'Standalone Notes', mimeType: 'application/json' }
+            { uri: 'easythere://notes', name: 'Standalone Notes', mimeType: 'application/json' },
+            { uri: 'easythere://reminders', name: 'Scheduled Tasks & Reminders', mimeType: 'application/json' }
         ];
         projDocs.forEach(d => {
             const slug = fsHelper.getProjectSlug(d.data);
@@ -1275,6 +1499,10 @@ async function handleJsonRpcMessage(msg, ctx) {
         }
         if (uri === 'easythere://memories') {
             const data = await executeTool('list_memories', {}, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
+        }
+        if (uri === 'easythere://reminders') {
+            const data = await executeTool('list_reminders', {}, ctx);
             return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
         }
         if (uri === 'easythere://notes') {

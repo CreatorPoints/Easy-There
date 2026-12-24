@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Easy There - Tasks</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/favicon-512.png">
+    <meta name="theme-color" content="#0a0a0a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+    <script src="/firebase-app.js"></script>
+</head>
+<body>
+    <div class="app-layout">
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <span class="app-brand">Easy There</span>
+                <button id="sidebar-close" class="icon-button" aria-label="Close sidebar">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <nav class="sidebar-nav">
+                <a href="/" class="nav-item">To-Do</a>
+                <a href="/tasks" class="nav-item active">Tasks</a>
+                <a href="/projects" class="nav-item">Projects</a>
+                <a href="/notes" class="nav-item">Notes</a>
+                <a href="/calendar" class="nav-item">Calendar</a>
+                <a href="/ai" class="nav-item">AI</a>
+                <a href="/integrations" class="nav-item">Integrations</a>
+            </nav>
+        </aside>
+        <div class="main-wrapper">
+            <header class="topbar">
+                <button id="sidebar-toggle" class="icon-button" aria-label="Toggle sidebar">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="3" y1="12" x2="21" y2="12"></line>
+                        <line x1="3" y1="6" x2="21" y2="6"></line>
+                        <line x1="3" y1="18" x2="21" y2="18"></line>
+                    </svg>
+                </button>
+                <div class="auth-topbar-slot"></div>
+            </header>
+            <main class="container tasks-container">
+                <h1>Tasks</h1>
+                <p class="subtitle">Recurring reminders for daily routines, specific weekdays, monthly dates, or chosen calendar days.</p>
+                <hr>
+                <form id="task-reminder-form" class="rem-form-card">
+                    <div class="rem-form-row">
+                        <input id="rem-title-input" type="text" class="text-input rem-title-field" aria-label="Reminder title" required autocomplete="off">
+                        <select id="rem-type-select" class="pw-select" aria-label="Schedule type">
+                            <option value="daily">Daily</option>
+                            <option value="weekly" selected>Weekly</option>
+                            <option value="monthly">Monthly</option>
+                            <option value="dates">Specific dates</option>
+                        </select>
+                        <input id="rem-time-input" type="time" class="rem-time-field" aria-label="Reminder time">
+                    </div>
+                    <div id="rem-weekly-row" class="rem-picker-row">
+                        <span class="field-mini-label">Days</span>
+                        <div id="rem-weekday-buttons" class="rem-weekday-grid"></div>
+                    </div>
+                    <div id="rem-monthly-row" class="rem-picker-row hidden">
+                        <label class="field-mini-label" for="rem-monthday-input">Day of month</label>
+                        <input id="rem-monthday-input" type="number" min="1" max="31" value="1" class="rem-num-input" aria-label="Day of month">
+                    </div>
+                    <div id="rem-dates-row" class="rem-picker-row hidden">
+                        <label class="field-mini-label" for="rem-date-picker">Add date</label>
+                        <input id="rem-date-picker" type="date" class="rem-date-input" aria-label="Pick date">
+                        <button type="button" id="rem-add-date-btn" class="secondary-btn small-btn">+ Date</button>
+                        <div id="rem-dates-chips" class="rem-dates-chips"></div>
+                    </div>
+                    <div class="rem-form-row rem-extras-row">
+                        <input id="rem-notes-input" type="text" class="text-input rem-extra-field" aria-label="Reminder notes" autocomplete="off">
+                        <input id="rem-url-input" type="url" class="text-input rem-extra-field" aria-label="Reminder link" autocomplete="off">
+                        <button type="submit" id="rem-submit-btn" class="primary-btn">Add Task</button>
+                    </div>
+                    <div id="rem-form-error" class="calendar-form-error hidden"></div>
+                </form>
+                <div class="rem-filter-bar">
+                    <button type="button" class="pw-seg-btn active" data-rem-filter="active">All Active</button>
+                    <button type="button" class="pw-seg-btn" data-rem-filter="today">Scheduled Today</button>
+                    <button type="button" class="pw-seg-btn" data-rem-filter="paused">Paused</button>
+                </div>
+                <div id="rem-list" class="rem-list"></div>
+            </main>
+            <div class="ai-island-container" id="ai-island">
+                <div class="ai-island-card hidden" id="ai-island-card">
+                    <div class="ai-island-card-header">
+                        <div class="ai-card-title-group">
+                            <svg class="ai-sparkle-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                                <path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z"/>
+                            </svg>
+                            <span class="ai-card-title">Easy There AI</span>
+                        </div>
+                        <button type="button" class="ai-card-close" id="ai-island-close" aria-label="Close response">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="ai-island-card-body" id="ai-island-response"></div>
+                </div>
+                <form class="ai-island-pill" id="ai-island-form">
+                    <div class="ai-island-left-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z"/>
+                        </svg>
+                    </div>
+                    <input type="text" class="ai-island-input" id="ai-island-input" aria-label="Ask AI or schedule" required autocomplete="off">
+                    <button type="submit" class="ai-island-submit" id="ai-island-submit" aria-label="Send">
+                        <svg class="ai-submit-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            <line x1="12" y1="19" x2="12" y2="5"></line>
+                            <polyline points="5 12 12 5 19 12"></polyline>
+                        </svg>
+                        <div class="ai-spinner hidden" id="ai-island-spinner"></div>
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+    <script src="/ai-actions.js"></script>
+    <script src="/tasks.js"></script>
+    <script src="/sidebar.js"></script>
+    <script src="/ai-island.js"></script>
+    <script src="/command-palette.js"></script>
+    <script src="/notifications.js"></script>
+    <script src="/sw-register.js"></script>
+</body>
+</html>

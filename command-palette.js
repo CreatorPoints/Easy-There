@@ -28,6 +28,7 @@
             projects: safeParseJson("easy_there_projects", []),
             events: safeParseJson("easy_there_calendar_events", {}),
             notes: safeParseJson("easy_there_notes", []),
+            reminders: safeParseJson("easy_there_reminders", []),
             memories: safeParseJson("easy_there_ai_memories", [])
         };
         const stamp = new Date().toISOString().slice(0, 10);
@@ -87,6 +88,13 @@
                 await window.EasyThereFirebase.syncNotesToCloud(parsed.notes, { allowDelete: true });
             }
         }
+        if (Array.isArray(parsed.reminders)) {
+            localStorage.setItem("easy_there_reminders", JSON.stringify(parsed.reminders));
+            if (window.EasyThereTasks && window.EasyThereTasks.reload) window.EasyThereTasks.reload();
+            if (window.EasyThereFirebase && window.EasyThereFirebase.syncRemindersToCloud) {
+                await window.EasyThereFirebase.syncRemindersToCloud(parsed.reminders, { allowDelete: true });
+            }
+        }
         if (Array.isArray(parsed.memories)) {
             localStorage.setItem("easy_there_ai_memories", JSON.stringify(parsed.memories));
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncMemoriesToCloud) {
@@ -116,6 +124,7 @@
         const q = String(query || "").trim().toLowerCase();
         const items = [
             { kind: "Nav", title: "To-Do List", meta: "/", run: function() { window.location.href = "/"; } },
+            { kind: "Nav", title: "Tasks & Reminders", meta: "/tasks", run: function() { window.location.href = "/tasks"; } },
             { kind: "Nav", title: "Projects Hub", meta: "/projects", run: function() { window.location.href = "/projects"; } },
             { kind: "Nav", title: "Notes & Docs", meta: "/notes", run: function() { window.location.href = "/notes"; } },
             { kind: "Nav", title: "Calendar", meta: "/calendar", run: function() { window.location.href = "/calendar"; } },
@@ -151,6 +160,16 @@
                 title: n.title || "Untitled Note",
                 meta: n.folder || "General",
                 run: function() { window.location.href = `/notes?id=${encodeURIComponent(n.id)}`; }
+            });
+        });
+
+        const reminders = safeParseJson("easy_there_reminders", []);
+        (Array.isArray(reminders) ? reminders : []).forEach(function(r) {
+            items.push({
+                kind: "Reminder",
+                title: r.title || "Reminder",
+                meta: `${r.scheduleType || "daily"}${r.time ? ` • ${r.time}` : ""}${r.enabled === false ? " • paused" : ""}`,
+                run: function() { window.location.href = "/tasks"; }
             });
         });
 

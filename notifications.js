@@ -757,6 +757,47 @@
                 });
             }
         } catch (e) {}
+
+        try {
+            const reminders = JSON.parse(localStorage.getItem("easy_there_reminders") || "[]");
+            if (Array.isArray(reminders)) {
+                const todayDow = now.getDay();
+                const todayDom = now.getDate();
+                reminders.forEach(function(rem) {
+                    if (!rem || rem.enabled === false || rem.lastCompletedDate === todayStr) return;
+                    const rType = rem.scheduleType || "daily";
+                    let matches = false;
+                    if (rType === "daily") matches = true;
+                    else if (rType === "weekly") matches = Array.isArray(rem.daysOfWeek) && rem.daysOfWeek.map(Number).includes(todayDow);
+                    else if (rType === "monthly") matches = Number(rem.dayOfMonth) === todayDom;
+                    else if (rType === "dates") matches = Array.isArray(rem.dates) && rem.dates.includes(todayStr);
+                    if (!matches) return;
+
+                    if (rem.time && /^\d{1,2}:\d{2}$/.test(rem.time)) {
+                        const tParts = rem.time.split(":").map(Number);
+                        const remMins = tParts[0] * 60 + tParts[1];
+                        const delta = remMins - currentMins;
+                        if (delta <= 15 && delta >= -1) {
+                            notify({
+                                title: delta <= 0 ? `Task Reminder: ${rem.title}` : `Task in ${delta}m: ${rem.title}`,
+                                body: rem.notes || `Scheduled for ${rem.time}`,
+                                category: "due",
+                                url: "/tasks",
+                                tag: `rem_${rem.id || rem.title}_${todayStr}`
+                            });
+                        }
+                    } else {
+                        notify({
+                            title: `Task Today: ${rem.title}`,
+                            body: rem.notes || "Scheduled for today",
+                            category: "due",
+                            url: "/tasks",
+                            tag: `rem_day_${rem.id || rem.title}_${todayStr}`
+                        });
+                    }
+                });
+            }
+        } catch (e) {}
     }
 
     function notifyAgentUpdate(subName, count) {
@@ -764,13 +805,15 @@
             todos: "To-Do list synced",
             projects: "Projects updated",
             events: "Calendar updated",
-            notes: "Notes updated"
+            notes: "Notes updated",
+            reminders: "Tasks updated"
         };
         const urls = {
             todos: "/",
             projects: "/projects",
             events: "/calendar",
-            notes: "/notes"
+            notes: "/notes",
+            reminders: "/tasks"
         };
         if (!labels[subName]) return;
         notify({
