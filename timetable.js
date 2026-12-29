@@ -19,8 +19,13 @@
         leisure: "#c084fc",
         sleep: "#818cf8"
     };
+    const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+    const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const DAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
     const toggleFormBtn = document.getElementById("tt-toggle-form-btn");
+    const dayTabsEl = document.getElementById("tt-day-tabs");
+    const dayPickerEl = document.getElementById("tt-day-picker");
     const heroEl = document.getElementById("tt-hero");
     const summaryBarEl = document.getElementById("tt-summary-bar");
     const filtersEl = document.getElementById("tt-filters");
@@ -35,6 +40,8 @@
     const formError = document.getElementById("tt-form-error");
     const listEl = document.getElementById("tt-list");
 
+    let activeDay = new Date().getDay();
+    let formDays = new Set([activeDay]);
     let editingId = null;
     let activeCategory = "all";
 
@@ -91,6 +98,34 @@
         return "Night";
     }
 
+    function normalizeDaysArray(raw) {
+        if (!Array.isArray(raw)) return [];
+        const clean = Array.from(new Set(raw.map(Number).filter(function(n) {
+            return Number.isInteger(n) && n >= 0 && n <= 6;
+        }))).sort(function(a, b) { return a - b; });
+        return clean.length === 7 ? [] : clean;
+    }
+
+    function getEffectiveDays(slot) {
+        const d = normalizeDaysArray(slot && slot.days);
+        return d.length === 0 ? [0, 1, 2, 3, 4, 5, 6] : d;
+    }
+
+    function slotMatchesDay(slot, day) {
+        const d = normalizeDaysArray(slot && slot.days);
+        if (d.length === 0) return true;
+        return d.includes(day);
+    }
+
+    function formatDaysBadge(slot) {
+        const d = normalizeDaysArray(slot && slot.days);
+        if (d.length === 0) return "Every day";
+        if (d.length === 5 && d.join(",") === "1,2,3,4,5") return "Weekdays";
+        if (d.length === 2 && d.join(",") === "0,6") return "Weekends";
+        if (d.length === 1) return DAY_SHORT[d[0]];
+        return d.map(function(n) { return DAY_SHORT[n]; }).join(", ");
+    }
+
     function normalizeSlot(raw) {
         const obj = raw && typeof raw === "object" ? raw : {};
         return {
@@ -99,6 +134,7 @@
             endTime: typeof obj.endTime === "string" ? obj.endTime.trim() : "",
             activity: String(obj.activity || "Activity").trim() || "Activity",
             category: ALLOWED_CATS.includes(obj.category) ? obj.category : "routine",
+            days: normalizeDaysArray(obj.days),
             notes: typeof obj.notes === "string" ? obj.notes.trim() : "",
             createdAt: obj.createdAt || new Date().toISOString(),
             updatedAt: obj.updatedAt || new Date().toISOString()
@@ -124,6 +160,10 @@
 
     let slots = loadSlots();
 
+    function getDaySlots() {
+        return slots.filter(function(s) { return slotMatchesDay(s, activeDay); });
+    }
+
     function saveSlots() {
         slots = sortSlots(slots);
         try {
@@ -145,23 +185,106 @@
         }
     }
 
+    function renderDayTabs() {
+        if (!dayTabsEl) return;
+        dayTabsEl.textContent = "";
+        const today = new Date().getDay();
+        WEEKDAY_ORDER.forEach(function(dayNum) {
+            const count = slots.filter(function(s) { return slotMatchesDay(s, dayNum); }).length;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.role = "tab";
+            btn.setAttribute("aria-selected", activeDay === dayNum ? "true" : "false");
+            btn.className = `tt-day-tab${activeDay === dayNum ? " active" : ""}${dayNum === today ? " is-today" : ""}`;
+
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = DAY_SHORT[dayNum];
+            btn.appendChild(nameSpan);
+
+            if (count > 0) {
+                const countSpan = document.createElement("span");
+                countSpan.className = "tt-day-count";
+                countSpan.textContent = String(count);
+                btn.appendChild(countSpan);
+            }
+
+            btn.addEventListener("click", function() {
+                activeDay = dayNum;
+                if (!editingId) {
+                    formDays = new Set([activeDay]);
+                    renderDayPicker();
+                }
+                renderList();
+            });
+            dayTabsEl.appendChild(btn);
+        });
+    }
+
+    function renderDayPicker() {
+        if (!dayPickerEl) return;
+        dayPickerEl.textContent = "";
+
+        const label = document.createElement("span");
+        label.className = "field-mini-label";
+        label.textContent = "Days";
+        dayPickerEl.appendChild(label);
+
+        const group = document.createElement("div");
+        group.className = "tt-day-picker-chips";
+
+        WEEKDAY_ORDER.forEach(function(dayNum) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `tt-day-chip${formDays.has(dayNum) ? " active" : ""}`;
+            btn.textContent = DAY_SHORT[dayNum];
+            btn.addEventListener("click", function() {
+                if (formDays.has(dayNum)) {
+                    if (formDays.size > 1) formDays.delete(dayNum);
+                } else {
+                    formDays.add(dayNum);
+                }
+                renderDayPicker();
+            });
+            group.appendChild(btn);
+        });
+
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = `tt-day-chip tt-day-chip-all${formDays.size === 7 ? " active" : ""}`;
+        allBtn.textContent = "Every day";
+        allBtn.addEventListener("click", function() {
+            if (formDays.size === 7) {
+                formDays = new Set([activeDay]);
+            } else {
+                formDays = new Set([0, 1, 2, 3, 4, 5, 6]);
+            }
+            renderDayPicker();
+        });
+        group.appendChild(allBtn);
+
+        dayPickerEl.appendChild(group);
+    }
+
     function openForm(show) {
         if (!form) return;
         form.classList.toggle("hidden", !show);
         if (toggleFormBtn) {
             toggleFormBtn.textContent = show ? "Close" : "+ Add Slot";
         }
+        if (show) renderDayPicker();
     }
 
     function resetForm() {
         editingId = null;
+        formDays = new Set([activeDay]);
         if (form) form.reset();
         if (submitBtn) submitBtn.textContent = "Save Slot";
         showError("");
+        renderDayPicker();
         openForm(false);
     }
 
-    function findActiveAndNext() {
+    function findActiveAndNext(daySlots) {
         const now = new Date();
         const mins = now.getHours() * 60 + now.getMinutes();
         let current = null;
@@ -169,14 +292,14 @@
         let elapsedPct = 0;
         let remainingMins = 0;
 
-        for (let i = 0; i < slots.length; i++) {
-            const slot = slots[i];
+        for (let i = 0; i < daySlots.length; i++) {
+            const slot = daySlots[i];
             const sM = timeToMinutes(slot.startTime);
             const eM = slot.endTime ? timeToMinutes(slot.endTime) : null;
             if (sM === null) continue;
             if (eM !== null && mins >= sM && mins < eM) {
                 current = slot;
-                next = slots[i + 1] || slots[0] || null;
+                next = daySlots[i + 1] || daySlots[0] || null;
                 elapsedPct = Math.max(0, Math.min(100, Math.round(((mins - sM) / (eM - sM)) * 100)));
                 remainingMins = eM - mins;
                 break;
@@ -186,13 +309,13 @@
                 break;
             }
         }
-        if (!current && slots.length > 0) {
-            const last = slots[slots.length - 1];
+        if (!current && daySlots.length > 0) {
+            const last = daySlots[daySlots.length - 1];
             const lastStart = timeToMinutes(last.startTime);
-            const firstStart = timeToMinutes(slots[0].startTime);
+            const firstStart = timeToMinutes(daySlots[0].startTime);
             if ((lastStart !== null && mins >= lastStart) || (firstStart !== null && mins < firstStart)) {
                 current = last;
-                next = slots[0];
+                next = daySlots[0];
             }
         }
         return {
@@ -204,15 +327,37 @@
         };
     }
 
-    function renderHero() {
+    function renderHero(daySlots) {
         if (!heroEl) return;
         heroEl.textContent = "";
-        if (slots.length === 0) {
+        if (daySlots.length === 0) {
             heroEl.classList.add("hidden");
             return;
         }
+        const isToday = activeDay === new Date().getDay();
         heroEl.classList.remove("hidden");
-        const info = findActiveAndNext();
+
+        if (!isToday) {
+            const previewCard = document.createElement("div");
+            previewCard.className = "tt-hero-card tt-hero-current";
+            const eyebrow = document.createElement("div");
+            eyebrow.className = "tt-hero-eyebrow";
+            eyebrow.textContent = DAY_FULL[activeDay];
+            const title = document.createElement("div");
+            title.className = "tt-hero-title";
+            title.textContent = `${daySlots.length} scheduled block${daySlots.length === 1 ? "" : "s"}`;
+            const meta = document.createElement("div");
+            meta.className = "tt-hero-meta";
+            const first = daySlots[0];
+            meta.textContent = `Starts at ${format12h(first.startTime)} — ${first.activity}`;
+            previewCard.appendChild(eyebrow);
+            previewCard.appendChild(title);
+            previewCard.appendChild(meta);
+            heroEl.appendChild(previewCard);
+            return;
+        }
+
+        const info = findActiveAndNext(daySlots);
 
         const currentCard = document.createElement("div");
         currentCard.className = "tt-hero-card tt-hero-current";
@@ -297,13 +442,13 @@
         heroEl.appendChild(nextCard);
     }
 
-    function renderSummaryBar() {
+    function renderSummaryBar(daySlots) {
         if (!summaryBarEl) return;
         summaryBarEl.textContent = "";
         const totals = {};
         let grandTotal = 0;
 
-        slots.forEach(function(slot) {
+        daySlots.forEach(function(slot) {
             const dur = getSlotDuration(slot);
             if (dur > 0) {
                 totals[slot.category] = (totals[slot.category] || 0) + dur;
@@ -321,7 +466,7 @@
         topRow.className = "tt-summary-head";
         const label = document.createElement("span");
         label.className = "tt-summary-label";
-        label.textContent = `${slots.length} blocks • ${formatDuration(grandTotal)} planned`;
+        label.textContent = `${DAY_FULL[activeDay]} • ${daySlots.length} blocks • ${formatDuration(grandTotal)} planned`;
         const studyMins = totals.study || 0;
         const studySpan = document.createElement("span");
         studySpan.className = "tt-summary-highlight";
@@ -360,27 +505,27 @@
         summaryBarEl.appendChild(legend);
     }
 
-    function renderFilters() {
+    function renderFilters(daySlots) {
         if (!filtersEl) return;
         filtersEl.textContent = "";
-        if (slots.length === 0) {
+        if (daySlots.length === 0) {
             filtersEl.classList.add("hidden");
             return;
         }
         filtersEl.classList.remove("hidden");
 
         const counts = {};
-        slots.forEach(function(s) {
+        daySlots.forEach(function(s) {
             counts[s.category] = (counts[s.category] || 0) + 1;
         });
 
         const allBtn = document.createElement("button");
         allBtn.type = "button";
         allBtn.className = `tt-filter-chip${activeCategory === "all" ? " active" : ""}`;
-        allBtn.textContent = `All (${slots.length})`;
+        allBtn.textContent = `All (${daySlots.length})`;
         allBtn.addEventListener("click", function() {
             activeCategory = "all";
-            renderFilters();
+            renderFilters(daySlots);
             renderList();
         });
         filtersEl.appendChild(allBtn);
@@ -399,7 +544,7 @@
             btn.appendChild(txt);
             btn.addEventListener("click", function() {
                 activeCategory = cat;
-                renderFilters();
+                renderFilters(daySlots);
                 renderList();
             });
             filtersEl.appendChild(btn);
@@ -409,31 +554,34 @@
     function renderList() {
         if (!listEl) return;
         listEl.textContent = "";
-        renderHero();
-        renderSummaryBar();
-        renderFilters();
+        renderDayTabs();
+        const daySlots = getDaySlots();
+        renderHero(daySlots);
+        renderSummaryBar(daySlots);
+        renderFilters(daySlots);
 
-        if (slots.length === 0) {
+        if (daySlots.length === 0) {
             const empty = document.createElement("div");
             empty.className = "projects-empty";
-            empty.textContent = "No timetable slots yet. Click + Add Slot or populate it via MCP.";
+            empty.textContent = `No slots for ${DAY_FULL[activeDay]} yet. Click + Add Slot or populate it via MCP.`;
             listEl.appendChild(empty);
             return;
         }
 
         const filtered = activeCategory === "all"
-            ? slots
-            : slots.filter(function(s) { return s.category === activeCategory; });
+            ? daySlots
+            : daySlots.filter(function(s) { return s.category === activeCategory; });
 
         if (filtered.length === 0) {
             const empty = document.createElement("div");
             empty.className = "projects-empty";
-            empty.textContent = "No slots in this category.";
+            empty.textContent = `No ${CAT_LABELS[activeCategory].toLowerCase()} slots on ${DAY_FULL[activeDay]}.`;
             listEl.appendChild(empty);
             return;
         }
 
-        const activeInfo = findActiveAndNext();
+        const isToday = activeDay === new Date().getDay();
+        const activeInfo = isToday ? findActiveAndNext(daySlots) : { current: null };
         let lastPart = "";
 
         filtered.forEach(function(slot) {
@@ -446,7 +594,7 @@
                 listEl.appendChild(heading);
             }
 
-            const isNow = activeInfo.current && activeInfo.current.id === slot.id;
+            const isNow = isToday && activeInfo.current && activeInfo.current.id === slot.id;
             const dur = getSlotDuration(slot);
 
             const item = document.createElement("div");
@@ -471,7 +619,7 @@
             node.className = "tt-tl-node";
             node.style.backgroundColor = CAT_COLORS[slot.category];
             if (isNow) {
-                node.style.boxShadow = `0 0 0 4px rgba(96, 165, 250, 0.25)`;
+                node.style.boxShadow = "0 0 0 4px rgba(96, 165, 250, 0.25)";
             }
             railCol.appendChild(node);
 
@@ -511,6 +659,11 @@
                 metaRow.appendChild(durPill);
             }
 
+            const daysPill = document.createElement("span");
+            daysPill.className = "tt-dur-pill";
+            daysPill.textContent = formatDaysBadge(slot);
+            metaRow.appendChild(daysPill);
+
             body.appendChild(titleRow);
             body.appendChild(metaRow);
 
@@ -530,6 +683,7 @@
             editBtn.textContent = "Edit";
             editBtn.addEventListener("click", function() {
                 editingId = slot.id;
+                formDays = new Set(getEffectiveDays(slot));
                 if (startInput) startInput.value = slot.startTime;
                 if (endInput) endInput.value = slot.endTime || "";
                 if (activityInput) activityInput.value = slot.activity;
@@ -544,12 +698,27 @@
             const delBtn = document.createElement("button");
             delBtn.type = "button";
             delBtn.className = "todo-edit-btn";
-            delBtn.textContent = "Delete";
+            const effDays = getEffectiveDays(slot);
+            delBtn.textContent = effDays.length > 1 ? `Remove ${DAY_SHORT[activeDay]}` : "Delete";
             delBtn.addEventListener("click", function() {
-                slots = slots.filter(function(s) { return s.id !== slot.id; });
-                saveSlots();
-                if (window.EasyThereFirebase && window.EasyThereFirebase.deleteTimetableSlotFromCloud) {
-                    window.EasyThereFirebase.deleteTimetableSlotFromCloud(slot.id);
+                const currentEff = getEffectiveDays(slot);
+                if (currentEff.length > 1) {
+                    const remaining = currentEff.filter(function(d) { return d !== activeDay; });
+                    const idx = slots.findIndex(function(s) { return s.id === slot.id; });
+                    if (idx >= 0) {
+                        slots[idx] = normalizeSlot({
+                            ...slots[idx],
+                            days: remaining,
+                            updatedAt: new Date().toISOString()
+                        });
+                    }
+                    saveSlots();
+                } else {
+                    slots = slots.filter(function(s) { return s.id !== slot.id; });
+                    saveSlots();
+                    if (window.EasyThereFirebase && window.EasyThereFirebase.deleteTimetableSlotFromCloud) {
+                        window.EasyThereFirebase.deleteTimetableSlotFromCloud(slot.id);
+                    }
                 }
                 if (editingId === slot.id) resetForm();
                 renderList();
@@ -573,6 +742,7 @@
             const isHidden = form && form.classList.contains("hidden");
             if (isHidden) {
                 editingId = null;
+                formDays = new Set([activeDay]);
                 if (submitBtn) submitBtn.textContent = "Save Slot";
                 openForm(true);
                 if (activityInput) activityInput.focus();
@@ -606,12 +776,14 @@
                 return;
             }
 
+            const chosenDays = normalizeDaysArray(Array.from(formDays));
             const payload = normalizeSlot({
                 id: editingId || makeSlotId(),
                 startTime: start,
                 endTime: end,
                 activity: activity,
                 category: categorySelect ? categorySelect.value : "routine",
+                days: chosenDays,
                 notes: notesInput ? notesInput.value.trim() : "",
                 updatedAt: new Date().toISOString()
             });
@@ -632,9 +804,10 @@
         });
     }
 
+    renderDayPicker();
     renderList();
     setInterval(function() {
-        renderHero();
+        renderHero(getDaySlots());
     }, 30000);
 
     if (window.EasyThereFirebase) {

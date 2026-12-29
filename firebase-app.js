@@ -141,12 +141,16 @@ function normalizeTimetableDoc(slot) {
     const category = ["routine", "study", "break", "health", "leisure", "meals", "sleep"].includes(slot?.category)
         ? slot.category
         : "routine";
+    const days = Array.isArray(slot?.days)
+        ? Array.from(new Set(slot.days.map(Number).filter(function(n) { return Number.isInteger(n) && n >= 0 && n <= 6; }))).sort(function(a, b) { return a - b; })
+        : [];
     return {
         id: id,
         startTime: typeof slot?.startTime === "string" ? slot.startTime.trim() : "00:00",
         endTime: typeof slot?.endTime === "string" ? slot.endTime.trim() : "",
         activity: String(slot?.activity || "Activity").trim() || "Activity",
         category: category,
+        days: days,
         notes: typeof slot?.notes === "string" ? slot.notes : "",
         createdAt: slot?.createdAt || new Date().toISOString(),
         updatedAt: slot?.updatedAt || new Date().toISOString()

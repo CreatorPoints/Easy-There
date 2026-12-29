@@ -23,6 +23,43 @@ const ALLOWED_TASK_STAGES = new Set(['todo', 'in_progress', 'done']);
 const ALLOWED_REMINDER_TYPES = new Set(['daily', 'weekly', 'monthly', 'dates']);
 const ALLOWED_TIMETABLE_CATEGORIES = new Set(['routine', 'study', 'break', 'health', 'leisure', 'meals', 'sleep']);
 
+const DAY_NAME_MAP = {
+    sun: 0, sunday: 0,
+    mon: 1, monday: 1,
+    tue: 2, tues: 2, tuesday: 2,
+    wed: 3, wednesday: 3,
+    thu: 4, thur: 4, thurs: 4, thursday: 4,
+    fri: 5, friday: 5,
+    sat: 6, saturday: 6
+};
+
+function parseTimetableDay(val) {
+    if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 6) return val;
+    if (typeof val === 'string') {
+        const s = val.trim().toLowerCase();
+        if (/^[0-6]$/.test(s)) return Number(s);
+        if (Object.prototype.hasOwnProperty.call(DAY_NAME_MAP, s)) return DAY_NAME_MAP[s];
+    }
+    return null;
+}
+
+function normalizeTimetableDays(raw) {
+    if (!Array.isArray(raw)) return [];
+    const set = new Set();
+    raw.forEach(item => {
+        const d = parseTimetableDay(item);
+        if (d !== null) set.add(d);
+    });
+    return Array.from(set).sort((a, b) => a - b);
+}
+
+function slotAppliesToDay(slot, dayNum) {
+    if (dayNum === null || dayNum === undefined) return true;
+    const days = Array.isArray(slot?.days) ? slot.days : [];
+    if (days.length === 0 || days.length === 7) return true;
+    return days.includes(dayNum);
+}
+
 function normalizeTimetableTime(val, required) {
     const s = String(val || '').trim();
     if (!s) {
@@ -568,12 +605,17 @@ const TOOLS = [
     },
     {
         name: 'list_timetable',
-        description: 'List all daily Timetable slots sorted chronologically.',
-        inputSchema: { type: 'object', properties: {} }
+        description: 'List Timetable slots sorted chronologically, optionally filtered by day (0=Sun..6=Sat or weekday name).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                day: { description: 'Optional weekday filter (0-6 or monday..sunday)' }
+            }
+        }
     },
     {
         name: 'add_timetable_slot',
-        description: 'Add a slot to the daily Timetable.',
+        description: 'Add a slot to the Timetable. Omit days or pass [] for every day.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -581,6 +623,7 @@ const TOOLS = [
                 endTime: { type: 'string', description: 'Optional 24h HH:MM' },
                 activity: { type: 'string' },
                 category: { type: 'string', enum: ['routine', 'study', 'break', 'health', 'leisure', 'meals', 'sleep'] },
+                days: { type: 'array', description: 'Weekdays (0=Sun..6=Sat or names like monday). Empty = every day.', items: {} },
                 notes: { type: 'string' }
             },
             required: ['startTime', 'activity']
@@ -597,6 +640,7 @@ const TOOLS = [
                 endTime: { type: 'string', description: '24h HH:MM or empty string' },
                 activity: { type: 'string' },
                 category: { type: 'string', enum: ['routine', 'study', 'break', 'health', 'leisure', 'meals', 'sleep'] },
+                days: { type: 'array', description: 'Weekdays (0=Sun..6=Sat or names like monday). Empty = every day.', items: {} },
                 notes: { type: 'string' }
             },
             required: ['id']
@@ -615,10 +659,11 @@ const TOOLS = [
     },
     {
         name: 'replace_timetable',
-        description: 'Replace the entire daily Timetable with a new list of slots.',
+        description: 'Replace the Timetable with a new list of slots. Pass optional day to replace only that weekday while keeping other days intact.',
         inputSchema: {
             type: 'object',
             properties: {
+                day: { description: 'Optional weekday (0-6 or monday..sunday) to replace only that day' },
                 slots: {
                     type: 'array',
                     items: {
@@ -628,6 +673,7 @@ const TOOLS = [
                             endTime: { type: 'string' },
                             activity: { type: 'string' },
                             category: { type: 'string', enum: ['routine', 'study', 'break', 'health', 'leisure', 'meals', 'sleep'] },
+                            days: { type: 'array', items: {} },
                             notes: { type: 'string' }
                         },
                         required: ['startTime', 'activity']
@@ -1270,9 +1316,11 @@ async function executeTool(name, args, ctx) {
 
     if (name === 'list_timetable') {
         const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/timetable`);
-        const slots = docs.map(d => ({ ...(d.data || {}), id: d.id }))
+        const filterDay = args.day !== undefined && args.day !== null && args.day !== '' ? parseTimetableDay(args.day) : null;
+        const slots = docs.map(d => ({ ...(d.data || {}), id: d.id, days: normalizeTimetableDays(d.data?.days) }))
+            .filter(s => slotAppliesToDay(s, filterDay))
             .sort((a, b) => String(a.startTime || '99:99').localeCompare(String(b.startTime || '99:99')));
-        return { slots, total: slots.length };
+        return { slots, total: slots.length, ...(filterDay !== null ? { day: filterDay } : {}) };
     }
 
     if (name === 'add_timetable_slot') {
@@ -1280,6 +1328,7 @@ async function executeTool(name, args, ctx) {
         if (!activity) throw new Error('activity is required');
         const startTime = normalizeTimetableTime(args.startTime, true);
         const endTime = normalizeTimetableTime(args.endTime, false);
+        const days = normalizeTimetableDays(args.days);
         const id = fsHelper.makeId('tt');
         const slot = {
             id,
@@ -1287,6 +1336,7 @@ async function executeTool(name, args, ctx) {
             endTime,
             activity,
             category: ALLOWED_TIMETABLE_CATEGORIES.has(args.category) ? args.category : 'routine',
+            days: days.length === 7 ? [] : days,
             notes: typeof args.notes === 'string' ? args.notes.trim().slice(0, 500) : '',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
@@ -1304,6 +1354,10 @@ async function executeTool(name, args, ctx) {
         if (typeof args.endTime === 'string') updates.endTime = normalizeTimetableTime(args.endTime, false);
         if (typeof args.activity === 'string' && args.activity.trim()) updates.activity = args.activity.trim().slice(0, 200);
         if (ALLOWED_TIMETABLE_CATEGORIES.has(args.category)) updates.category = args.category;
+        if (Array.isArray(args.days)) {
+            const days = normalizeTimetableDays(args.days);
+            updates.days = days.length === 7 ? [] : days;
+        }
         if (typeof args.notes === 'string') updates.notes = args.notes.trim().slice(0, 500);
         const saved = await fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(args.id)}`, updates, existing.updateTime);
         return { ok: true, slot: saved.data };
@@ -1318,32 +1372,59 @@ async function executeTool(name, args, ctx) {
 
     if (name === 'replace_timetable') {
         const rawSlots = Array.isArray(args.slots) ? args.slots.slice(0, 60) : [];
+        const targetDay = args.day !== undefined && args.day !== null && args.day !== '' ? parseTimetableDay(args.day) : null;
+        if (args.day !== undefined && args.day !== null && args.day !== '' && targetDay === null) {
+            throw new Error('Invalid day value');
+        }
         const existingDocs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/timetable`);
         const prepared = rawSlots.map((s, idx) => {
             const activity = String(s?.activity || '').trim().slice(0, 200);
             if (!activity) throw new Error(`Slot ${idx + 1} activity is required`);
             const startTime = normalizeTimetableTime(s.startTime, true);
             const endTime = normalizeTimetableTime(s.endTime, false);
-            const id = `tt_${String(idx + 1).padStart(2, '0')}_${startTime.replace(':', '')}`;
+            const parsedDays = targetDay !== null ? [targetDay] : normalizeTimetableDays(s.days);
+            const idPrefix = targetDay !== null ? `tt_d${targetDay}_` : 'tt_';
+            const id = `${idPrefix}${String(idx + 1).padStart(2, '0')}_${startTime.replace(':', '')}`;
             return {
                 id,
                 startTime,
                 endTime,
                 activity,
                 category: ALLOWED_TIMETABLE_CATEGORIES.has(s.category) ? s.category : 'routine',
+                days: parsedDays.length === 7 ? [] : parsedDays,
                 notes: typeof s.notes === 'string' ? s.notes.trim().slice(0, 500) : '',
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString()
             };
         });
-        await Promise.all(existingDocs.map(d =>
-            fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(d.docId || d.id)}`).catch(() => {})
-        ));
+        if (targetDay !== null) {
+            const ops = [];
+            existingDocs.forEach(d => {
+                const docId = d.docId || d.id;
+                const docDays = normalizeTimetableDays(d.data?.days);
+                const effDays = docDays.length === 0 ? [0, 1, 2, 3, 4, 5, 6] : docDays;
+                if (!effDays.includes(targetDay)) return;
+                const remaining = effDays.filter(x => x !== targetDay);
+                if (remaining.length === 0) {
+                    ops.push(fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(docId)}`).catch(() => {}));
+                } else {
+                    ops.push(fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(docId)}`, {
+                        days: remaining,
+                        updatedAt: new Date().toISOString()
+                    }));
+                }
+            });
+            await Promise.all(ops);
+        } else {
+            await Promise.all(existingDocs.map(d =>
+                fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(d.docId || d.id)}`).catch(() => {})
+            ));
+        }
         await Promise.all(prepared.map(slot =>
             fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/timetable/${encodeURIComponent(slot.id)}`, slot)
         ));
         prepared.sort((a, b) => a.startTime.localeCompare(b.startTime));
-        return { ok: true, slots: prepared, total: prepared.length };
+        return { ok: true, slots: prepared, total: prepared.length, ...(targetDay !== null ? { day: targetDay } : {}) };
     }
 
     if (name === 'get_agenda') {
