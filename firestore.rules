@@ -36,7 +36,21 @@ service cloud.firestore {
 
     match /mcp_tokens/{tokenHash} {
       allow get, list, delete: if request.auth != null && resource.data.uid == request.auth.uid;
-      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.tokenHash == tokenHash
+        && request.resource.data.scope in ['read', 'write']
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'tokenHash',
+          'label',
+          'prefix',
+          'scope',
+          'expiresAtIso',
+          'lastUsedAtIso',
+          'createdAtIso',
+          'createdAt'
+        ]);
       allow update: if false;
     }
   }

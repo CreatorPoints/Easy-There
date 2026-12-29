@@ -1,4 +1,6 @@
 const fsHelper = require('./_firestore.js');
+const { checkRateLimit: sharedCheckRateLimit } = require('./_ratelimit.js');
+const { safeFetch } = require('./_ssrf.js');
 
 const ALLOWED_MODELS = new Set([
     'openai/gpt-4o-mini',
@@ -8,78 +10,8 @@ const ALLOWED_MODELS = new Set([
     'anthropic/claude-fable-5.2'
 ]);
 
-const rateWindowByUser = new Map();
-
-function evaluateRateTimestamps(timestamps, now) {
-    const recentHour = timestamps.filter(ts => Number.isFinite(ts) && now - ts < 3600000);
-    const recentMinute = recentHour.filter(ts => now - ts < 60000);
-    if (recentMinute.length >= 25) {
-        return { allowed: false, retryAfter: 60, recentHour };
-    }
-    if (recentHour.length >= 200) {
-        return { allowed: false, retryAfter: 300, recentHour };
-    }
-    recentHour.push(now);
-    return { allowed: true, retryAfter: 0, recentHour };
-}
-
-async function checkRateLimit(uid) {
-    const now = Date.now();
-    const sa = fsHelper.getServiceAccountConfig();
-    if (sa) {
-        try {
-            const accessToken = await fsHelper.getAccessToken(sa);
-            const projectId = sa.project_id || fsHelper.PROJECT_ID;
-            const docPath = `users/${encodeURIComponent(uid)}/rate_limits/ai`;
-            const existing = await fsHelper.getDoc(projectId, accessToken, docPath);
-            const prevList = existing && existing.data && Array.isArray(existing.data.timestamps)
-                ? existing.data.timestamps
-                : [];
-            const verdict = evaluateRateTimestamps(prevList, now);
-            if (!verdict.allowed) {
-                return { allowed: false, retryAfter: verdict.retryAfter };
-            }
-            await fsHelper.patchDoc(
-                projectId,
-                accessToken,
-                docPath,
-                { timestamps: verdict.recentHour, updatedAt: new Date(now).toISOString() },
-                existing ? existing.updateTime : undefined
-            );
-            return { allowed: true, retryAfter: 0 };
-        } catch (e) {}
-    }
-
-    const record = rateWindowByUser.get(uid) || [];
-    const fallbackVerdict = evaluateRateTimestamps(record, now);
-    rateWindowByUser.set(uid, fallbackVerdict.recentHour);
-    return { allowed: fallbackVerdict.allowed, retryAfter: fallbackVerdict.retryAfter };
-}
-
-function isSafePublicHttpUrl(rawUrl) {
-    try {
-        const u = new URL(rawUrl);
-        if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
-        const host = u.hostname.toLowerCase();
-        if (
-            host === 'localhost' ||
-            host === '0.0.0.0' ||
-            host.endsWith('.local') ||
-            host.endsWith('.internal') ||
-            host.startsWith('127.') ||
-            host.startsWith('10.') ||
-            host.startsWith('192.168.') ||
-            host.startsWith('169.254.') ||
-            /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-            host === '[::1]' ||
-            host === '::1'
-        ) {
-            return false;
-        }
-        return true;
-    } catch (e) {
-        return false;
-    }
+function checkRateLimit(uid) {
+    return sharedCheckRateLimit(uid, 'ai', { perMinute: 25, perHour: 200 });
 }
 
 function stripHtml(html) {
@@ -103,12 +35,11 @@ async function performWebSearch(query) {
 
     const urlMatches = cleanQ.match(/https?:\/\/[^\s]+/gi) || [];
     for (const rawUrl of urlMatches.slice(0, 2)) {
-        if (!isSafePublicHttpUrl(rawUrl)) continue;
         try {
-            const pageRes = await fetch(rawUrl, {
+            const pageRes = await safeFetch(rawUrl, {
                 headers: { 'User-Agent': 'EasyThereAI/2.0' },
                 signal: AbortSignal.timeout(3500)
-            });
+            }, 3);
             if (pageRes.ok) {
                 const ctype = pageRes.headers.get('content-type') || '';
                 if (ctype.includes('text/') || ctype.includes('json')) {

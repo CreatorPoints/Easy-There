@@ -1,4 +1,5 @@
 const fsHelper = require('./_firestore.js');
+const { checkRateLimit } = require('./_ratelimit.js');
 
 function escapeIcsText(val) {
     return String(val || '')
@@ -6,6 +7,25 @@ function escapeIcsText(val) {
         .replace(/\r?\n/g, '\\n')
         .replace(/,/g, '\\,')
         .replace(/;/g, '\\;');
+}
+
+function sanitizeIcsIdentifier(val) {
+    return String(val || '')
+        .replace(/[\r\n\x00-\x1f\x7f]/g, '')
+        .replace(/[^a-zA-Z0-9._@-]/g, '')
+        .slice(0, 128);
+}
+
+function normalizeIanaTimezone(tz) {
+    const clean = String(tz || '').replace(/[\r\n\x00-\x1f\x7f]/g, '').trim();
+    if (!clean || clean === 'UTC') return '';
+    if (!/^[A-Za-z0-9_+\-/]+$/.test(clean) || clean.length > 64) return '';
+    try {
+        Intl.DateTimeFormat(undefined, { timeZone: clean });
+        return clean;
+    } catch (e) {
+        return '';
+    }
 }
 
 function formatIcsDateTime(dateStr, minutes) {
@@ -59,6 +79,12 @@ module.exports = async function handler(req, res) {
         return res.status(401).send('Unauthorized: valid MCP token required');
     }
 
+    const limit = await checkRateLimit(authResult.uid, 'ics', { perMinute: 30, perHour: 240 });
+    if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfter));
+        return res.status(429).send('Rate limit exceeded');
+    }
+
     await fsHelper.ensureMigrated(projectId, accessToken, authResult.uid);
     const eventDocs = await fsHelper.listCollection(projectId, accessToken, `users/${encodeURIComponent(authResult.uid)}/events`);
 
@@ -74,14 +100,16 @@ module.exports = async function handler(req, res) {
         const ev = doc.data;
         if (!ev || !fsHelper.isValidCalendarDate(ev.date)) return;
         const start = formatIcsDateTime(ev.date, ev.startMinutes);
+        const safeUid = sanitizeIcsIdentifier(ev.id || doc.id) || `evt_${Date.now()}`;
         lines.push('BEGIN:VEVENT');
-        lines.push(`UID:${ev.id || doc.id}@easythere`);
+        lines.push(`UID:${safeUid}@easythere`);
         lines.push(`DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`);
         if (start.isDateOnly) {
             lines.push(`DTSTART;VALUE=DATE:${start.value}`);
             lines.push(`DTEND;VALUE=DATE:${addOneDay(ev.date).replace(/-/g, '')}`);
         } else {
-            const tz = ev.timezone && ev.timezone !== 'UTC' ? `;TZID=${ev.timezone}` : '';
+            const safeTz = normalizeIanaTimezone(ev.timezone);
+            const tz = safeTz ? `;TZID=${safeTz}` : '';
             lines.push(`DTSTART${tz}:${start.value}`);
             const endMins = typeof ev.endMinutes === 'number' ? ev.endMinutes : Math.min(1439, (ev.startMinutes || 0) + 60);
             const end = formatIcsDateTime(ev.date, endMins);
@@ -90,7 +118,7 @@ module.exports = async function handler(req, res) {
         lines.push(`SUMMARY:${escapeIcsText(ev.title || 'Event')}`);
         if (ev.notes) lines.push(`DESCRIPTION:${escapeIcsText(ev.notes)}`);
         if (ev.url) lines.push(`URL:${escapeIcsText(ev.url)}`);
-        if (ev.recurrence && ev.recurrence !== 'none') {
+        if (ev.recurrence && ['daily', 'weekly', 'monthly', 'yearly'].includes(String(ev.recurrence).toLowerCase())) {
             lines.push(`RRULE:FREQ=${String(ev.recurrence).toUpperCase()}`);
         }
         lines.push('END:VEVENT');

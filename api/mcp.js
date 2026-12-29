@@ -1781,10 +1781,11 @@ async function handleJsonRpcMessage(msg, ctx) {
     };
 }
 
+const { checkRateLimit } = require('./_ratelimit.js');
+
 module.exports = async function handler(req, res) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id');
 
@@ -1839,6 +1840,16 @@ module.exports = async function handler(req, res) {
                 code: -32001,
                 message: authResult && authResult.expired ? 'Unauthorized: MCP token expired' : 'Unauthorized: valid Easy There MCP Bearer token required'
             }
+        });
+    }
+
+    const limit = await checkRateLimit(authResult.uid, 'mcp', { perMinute: 60, perHour: 1000 });
+    if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfter));
+        return res.status(429).json({
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32002, message: 'Rate limit exceeded' }
         });
     }
 

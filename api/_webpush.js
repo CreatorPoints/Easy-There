@@ -86,24 +86,29 @@ function encryptWebPushPayload(subscription, payloadText, options) {
     return Buffer.concat([header, encrypted, tag]);
 }
 
+const ALLOWED_PUSH_SUFFIXES = [
+    '.googleapis.com',
+    '.push.services.mozilla.com',
+    '.notify.windows.com',
+    '.push.apple.com',
+    '.push.samsung.com',
+    '.opera.com'
+];
+
+const ALLOWED_PUSH_EXACT = new Set([
+    'fcm.googleapis.com',
+    'android.googleapis.com',
+    'updates.push.services.mozilla.com',
+    'push.apple.com'
+]);
+
 function isSafePushEndpoint(rawUrl) {
     try {
         const u = new URL(String(rawUrl || ''));
-        if (u.protocol !== 'https:') return false;
+        if (u.protocol !== 'https:' || u.username || u.password) return false;
         const host = u.hostname.toLowerCase();
-        if (
-            host === 'localhost' ||
-            host.endsWith('.local') ||
-            host.endsWith('.internal') ||
-            host.startsWith('127.') ||
-            host.startsWith('10.') ||
-            host.startsWith('192.168.') ||
-            host.startsWith('169.254.') ||
-            /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-        ) {
-            return false;
-        }
-        return true;
+        if (ALLOWED_PUSH_EXACT.has(host)) return true;
+        return ALLOWED_PUSH_SUFFIXES.some(suffix => host.endsWith(suffix));
     } catch (e) {
         return false;
     }

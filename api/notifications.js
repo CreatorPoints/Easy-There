@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const fsHelper = require('./_firestore.js');
 const webPush = require('./_webpush.js');
+const { checkRateLimit } = require('./_ratelimit.js');
+const MAX_PUSH_SUBS_PER_USER = 15;
 
 function timingSafeBearerMatch(authHeader, secret) {
     if (!secret || !authHeader || !authHeader.startsWith('Bearer ')) return false;
@@ -161,7 +163,13 @@ module.exports = async function handler(req, res) {
             if (!timingSafeBearerMatch(req.headers.authorization, process.env.CRON_SECRET)) {
                 return res.status(401).json({ error: 'Unauthorized cron request' });
             }
-            const sa = fsHelper.getServiceAccountConfig();
+            const limit = await checkRateLimit(authUser.uid, 'notifications', { perMinute: 20, perHour: 120 });
+    if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfter));
+        return res.status(429).json({ error: 'Rate limit exceeded' });
+    }
+
+    const sa = fsHelper.getServiceAccountConfig();
             if (!sa) return res.status(503).json({ error: 'FIREBASE_SERVICE_ACCOUNT not configured' });
             try {
                 const accessToken = await fsHelper.getAccessToken(sa);
@@ -190,6 +198,12 @@ module.exports = async function handler(req, res) {
         return res.status(401).json({ error: 'Sign in with Google to manage push notifications.' });
     }
 
+    const limit = await checkRateLimit(authUser.uid, 'notifications', { perMinute: 20, perHour: 120 });
+    if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfter));
+        return res.status(429).json({ error: 'Rate limit exceeded' });
+    }
+
     const sa = fsHelper.getServiceAccountConfig();
     if (!sa) return res.status(503).json({ error: 'Push storage unavailable' });
 
@@ -215,6 +229,17 @@ module.exports = async function handler(req, res) {
         }
 
         const subId = crypto.createHash('sha256').update(subscription.endpoint).digest('hex').slice(0, 32);
+        const existingSubs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/push_subscriptions`);
+        const alreadyExists = existingSubs.some(s => (s.docId || s.id) === subId);
+        if (!alreadyExists && existingSubs.length >= MAX_PUSH_SUBS_PER_USER) {
+            const sorted = existingSubs.slice().sort((a, b) =>
+                String(a.data?.updatedAtIso || '').localeCompare(String(b.data?.updatedAtIso || ''))
+            );
+            const toEvict = sorted.slice(0, existingSubs.length - MAX_PUSH_SUBS_PER_USER + 1);
+            await Promise.all(toEvict.map(s =>
+                fsHelper.deleteDoc(projectId, accessToken, `users/${uidEnc}/push_subscriptions/${encodeURIComponent(s.docId || s.id)}`).catch(() => {})
+            ));
+        }
         await Promise.all([
             fsHelper.patchDoc(projectId, accessToken, `users/${uidEnc}/push_subscriptions/${subId}`, {
                 id: subId,

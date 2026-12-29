@@ -292,27 +292,65 @@
     }
 
     function sanitizeHtmlFragment(html) {
+        const ALLOWED_TAGS = new Set([
+            "P", "BR", "STRONG", "B", "EM", "I", "U", "S", "DEL",
+            "CODE", "PRE", "BLOCKQUOTE", "UL", "OL", "LI",
+            "H1", "H2", "H3", "H4", "H5", "H6", "HR",
+            "TABLE", "THEAD", "TBODY", "TR", "TH", "TD",
+            "A", "SPAN", "DIV", "IMG"
+        ]);
+        const ALLOWED_ATTRS = {
+            A: new Set(["href", "title"]),
+            IMG: new Set(["src", "alt", "title"]),
+            CODE: new Set(["class"]),
+            PRE: new Set(["class"]),
+            SPAN: new Set(["class"]),
+            DIV: new Set(["class"]),
+            TD: new Set(["colspan", "rowspan"]),
+            TH: new Set(["colspan", "rowspan"])
+        };
         const tpl = document.createElement("template");
         tpl.innerHTML = String(html || "");
-        tpl.content.querySelectorAll("script, iframe, object, embed, style").forEach(function(el) {
-            el.remove();
-        });
-        tpl.content.querySelectorAll("*").forEach(function(el) {
-            Array.from(el.attributes).forEach(function(attr) {
-                const name = attr.name.toLowerCase();
-                const val = attr.value.trim().toLowerCase();
-                if (name.startsWith("on")) {
-                    el.removeAttribute(attr.name);
-                } else if (name === "href" || name === "src") {
-                    const allowed = val.startsWith("https://") || val.startsWith("http://") || val.startsWith("/") || val.startsWith("#");
-                    if (!allowed) el.removeAttribute(attr.name);
+
+        function cleanNode(parent) {
+            Array.from(parent.childNodes).forEach(function(node) {
+                if (node.nodeType === 1) {
+                    const tag = node.tagName.toUpperCase();
+                    if (!ALLOWED_TAGS.has(tag)) {
+                        node.remove();
+                        return;
+                    }
+                    const allowed = ALLOWED_ATTRS[tag] || new Set();
+                    Array.from(node.attributes).forEach(function(attr) {
+                        const name = attr.name.toLowerCase();
+                        if (!allowed.has(name)) {
+                            node.removeAttribute(attr.name);
+                            return;
+                        }
+                        if (name === "href" || name === "src") {
+                            const val = attr.value.trim().toLowerCase();
+                            const ok = val.startsWith("https://") || val.startsWith("http://") || val.startsWith("/") || val.startsWith("#");
+                            if (!ok) node.removeAttribute(attr.name);
+                        }
+                        if (name === "class") {
+                            const safeClasses = attr.value.split(/\s+/).filter(function(c) {
+                                return /^[a-z0-9_-]+$/i.test(c);
+                            }).join(" ");
+                            if (safeClasses) node.setAttribute("class", safeClasses);
+                            else node.removeAttribute("class");
+                        }
+                    });
+                    if (tag === "A") {
+                        node.setAttribute("target", "_blank");
+                        node.setAttribute("rel", "noopener noreferrer");
+                    }
+                    cleanNode(node);
+                } else if (node.nodeType !== 3) {
+                    node.remove();
                 }
             });
-            if (el.tagName === "A") {
-                el.setAttribute("target", "_blank");
-                el.setAttribute("rel", "noopener noreferrer");
-            }
-        });
+        }
+        cleanNode(tpl.content);
         return tpl.innerHTML;
     }
 
