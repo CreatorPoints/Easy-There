@@ -1,4 +1,4 @@
-const CACHE_NAME = "easy-there-v7";
+const CACHE_NAME = "easy-there-v8";
 const STATIC_ASSETS = [
     "/",
     "/tasks",
@@ -108,7 +108,7 @@ self.addEventListener("fetch", function(event) {
     const req = event.request;
     if (req.method !== "GET") return;
     const url = new URL(req.url);
-    if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+    if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/__/auth/")) return;
 
     event.respondWith(
         fetch(req).then(function(resp) {
