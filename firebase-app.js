@@ -1,6 +1,6 @@
 const firebaseConfig = {
     apiKey: "AIzaSyA7g2ad0MJwZHIxFbCE9bPIaF1OqTLaReE",
-    authDomain: "easy-there-7901.firebaseapp.com",
+    authDomain: "easythere.dino.icu",
     projectId: "easy-there-7901",
     storageBucket: "easy-there-7901.firebasestorage.app",
     messagingSenderId: "904948755932",
