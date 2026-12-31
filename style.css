@@ -5753,11 +5753,34 @@ h2 {
     border: none;
 }
 
+html {
+    scrollbar-width: thin;
+    scrollbar-color: #2b2b2b transparent;
+}
+
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background-color: #2b2b2b;
+    border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background-color: #404040;
+}
+
 .ai-clean-page .ai-chat-main {
     background: transparent;
     border: none;
     border-radius: 0;
-    padding: 44px 24px 18px;
+    padding: 40px 0 14px;
     display: flex;
     flex-direction: column;
     position: relative;
@@ -5796,12 +5819,15 @@ h2 {
 
 .ai-clean-page .ai-chat-thread {
     width: 100%;
-    max-width: 780px;
-    margin: 0 auto;
-    padding: 16px 12px 32px;
+    max-width: 100%;
+    margin: 0;
+    padding: 16px 36px 28px;
     gap: 24px;
     border: none;
     background: transparent;
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: #2b2b2b transparent;
 }
 
 .ai-clean-page .ai-chat-message {
@@ -5843,11 +5869,12 @@ h2 {
 
 .ai-clean-page .ai-chat-form {
     width: 100%;
-    max-width: 760px;
-    margin: 0 auto;
-    padding: 8px 12px 6px;
+    max-width: 100%;
+    margin: 0;
+    padding: 8px 36px 6px;
     border: none;
     background: transparent;
+    box-sizing: border-box;
 }
 
 .ai-clean-page .ai-chat-input-wrapper {
