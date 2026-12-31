@@ -5,7 +5,7 @@
     const PERSONALITY_STORAGE_KEY = "easy_there_ai_personality";
     const CUSTOM_PERSONALITY_KEY = "easy_there_ai_custom_instructions";
     const MEMORIES_STORAGE_KEY = "easy_there_ai_memories";
-    const MODEL_STORAGE_KEY = "easy_there_ai_model";
+    const FIXED_MODEL = "openai/gpt-4o-mini";
 
     const chatsListEl = document.getElementById("ai-chats-list");
     const chatsCountEl = document.getElementById("ai-chats-count");
@@ -48,9 +48,8 @@
     const sendIcon = submitBtn ? submitBtn.querySelector(".ai-chat-send-icon") : null;
     const spinner = document.getElementById("ai-chat-spinner");
     const searchToggleBtn = document.getElementById("ai-search-toggle-btn");
-    const modelSelectEl = document.getElementById("ai-model-select");
     let isWebSearchEnabled = localStorage.getItem("easy_there_ai_web_search") === "true";
-    let selectedModel = localStorage.getItem(MODEL_STORAGE_KEY) || "openai/gpt-4o-mini";
+    const selectedModel = FIXED_MODEL;
     let currentUtterance = null;
     let currentSpeakingBtn = null;
 
@@ -207,7 +206,6 @@
         try {
             localStorage.setItem(PERSONALITY_STORAGE_KEY, personality);
             localStorage.setItem(CUSTOM_PERSONALITY_KEY, customPersonality);
-            localStorage.setItem(MODEL_STORAGE_KEY, selectedModel);
         } catch (e) {}
         saveSettingsToCloud();
     }
@@ -1697,14 +1695,6 @@
         });
     }
 
-    if (modelSelectEl) {
-        modelSelectEl.value = selectedModel;
-        modelSelectEl.addEventListener("change", function() {
-            selectedModel = modelSelectEl.value;
-            savePersonality();
-        });
-    }
-
     if (attachBtn && fileInput) {
         attachBtn.addEventListener("click", function() {
             fileInput.click();
@@ -1783,13 +1773,6 @@
                         try {
                             localStorage.setItem(CUSTOM_PERSONALITY_KEY, customPersonality);
                         } catch (e) {}
-                    }
-                    if (cloudSettings.defaultModel) {
-                        selectedModel = cloudSettings.defaultModel;
-                        try {
-                            localStorage.setItem(MODEL_STORAGE_KEY, selectedModel);
-                        } catch (e) {}
-                        if (modelSelectEl) modelSelectEl.value = selectedModel;
                     }
                     if (Array.isArray(cloudSettings.memories)) {
                         memories = normalizeMemoryList(cloudSettings.memories);

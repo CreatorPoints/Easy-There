@@ -379,7 +379,7 @@
                 history: conversationHistory.slice(-10),
                 personality: getAiPersonality(),
                 customPersonality: getAiCustomPersonality(),
-                model: localStorage.getItem("easy_there_ai_model") || "openai/gpt-4o-mini",
+                model: "openai/gpt-4o-mini",
                 memories: getAiMemories().map(getMemoryText),
                 githubData: getStoredGitHubData()
             };

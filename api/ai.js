@@ -2,13 +2,7 @@ const fsHelper = require('./_firestore.js');
 const { checkRateLimit: sharedCheckRateLimit } = require('./_ratelimit.js');
 const { safeFetch } = require('./_ssrf.js');
 
-const ALLOWED_MODELS = new Set([
-    'openai/gpt-4o-mini',
-    'google/gemini-4-hydrogen',
-    'openai/gpt-6.2-sol',
-    'google/gemini-4-neon',
-    'anthropic/claude-fable-5.2'
-]);
+const FIXED_MODEL = 'openai/gpt-4o-mini';
 
 function checkRateLimit(uid) {
     return sharedCheckRateLimit(uid, 'ai', { perMinute: 25, perHour: 200 });
@@ -356,7 +350,7 @@ module.exports = async function handler(req, res) {
         return res.status(400).json({ error: 'Prompt or file is required' });
     }
 
-    const selectedModel = ALLOWED_MODELS.has(model) ? model : 'openai/gpt-4o-mini';
+    const selectedModel = FIXED_MODEL;
     const sanitizedPrompt = (prompt && typeof prompt === 'string')
         ? prompt.trim().slice(0, 4000)
         : (file && file.name ? `Analyze the attached file ${file.name}` : '');
