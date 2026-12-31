@@ -670,7 +670,7 @@ function renderGlobalAuthUI(user) {
             if (isDesktopWebView()) {
                 const linkBtn = document.createElement("button");
                 linkBtn.type = "button";
-                linkBtn.className = "auth-action-btn";
+                linkBtn.className = "auth-action-btn primary";
                 linkBtn.textContent = "Link Code";
                 linkBtn.addEventListener("click", async function() {
                     const entered = window.prompt("Enter the 8-character code from Integrations → Link Desktop App:");
@@ -688,7 +688,7 @@ function renderGlobalAuthUI(user) {
 
             const loginBtn = document.createElement("button");
             loginBtn.type = "button";
-            loginBtn.className = "auth-action-btn primary";
+            loginBtn.className = isDesktopWebView() ? "auth-action-btn" : "auth-action-btn primary";
             loginBtn.textContent = "Sign In with Google";
             loginBtn.addEventListener("click", function() {
                 loginWithGoogle();

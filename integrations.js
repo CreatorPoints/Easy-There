@@ -102,13 +102,17 @@ function updateUI() {
     }
 }
 
+function isDesktopApp() {
+    return typeof navigator !== "undefined" && String(navigator.userAgent || "").includes("EasyThereDesktop");
+}
+
 function updateFirebaseUI(user) {
     if (!fbStatusBadge) return;
     if (user) {
         fbStatusBadge.textContent = "Signed In";
         fbStatusBadge.className = "status-badge connected";
         if (fbLoginBtn) fbLoginBtn.classList.add("hidden");
-        if (desktopLinkGenBtn) desktopLinkGenBtn.classList.remove("hidden");
+        if (desktopLinkGenBtn) desktopLinkGenBtn.classList.toggle("hidden", isDesktopApp());
         if (fbLogoutBtn) fbLogoutBtn.classList.remove("hidden");
         if (fbFeedback) {
             fbFeedback.textContent = `Connected as ${user.displayName || user.email}`;
@@ -773,6 +777,22 @@ async function refreshPushUI() {
 
     if (pushSoundToggle) {
         pushSoundToggle.textContent = `Sound Chime: ${state.soundEnabled ? "On" : "Off"}`;
+    }
+
+    if (state.desktop) {
+        pushStatusBadge.textContent = "Active (Desktop)";
+        pushStatusBadge.className = "status-badge connected";
+        if (pushEnableBtn) pushEnableBtn.classList.add("hidden");
+        if (pushDisableBtn) pushDisableBtn.classList.add("hidden");
+        const notifCardTitle = document.querySelector("#notifications-card h2");
+        const notifCardDesc = document.querySelector("#notifications-card .integration-desc");
+        if (notifCardTitle) notifCardTitle.textContent = "Desktop Notifications";
+        if (notifCardDesc) notifCardDesc.textContent = "Native Linux notifications run automatically in the background while Easy There is in the system tray.";
+        if (pushFeedback) {
+            pushFeedback.textContent = "Ready — notifications appear even when the window is closed to tray.";
+            pushFeedback.style.color = "#4ade80";
+        }
+        return;
     }
 
     if (state.isIosNonStandalone) {

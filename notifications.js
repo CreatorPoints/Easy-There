@@ -263,7 +263,22 @@
         }
     }
 
+    function isDesktopApp() {
+        return typeof navigator !== "undefined" && String(navigator.userAgent || "").includes("EasyThereDesktop");
+    }
+
     async function getPushState() {
+        if (isDesktopApp()) {
+            return {
+                supported: true,
+                permission: "granted",
+                subscribed: true,
+                desktop: true,
+                isIosNonStandalone: false,
+                soundEnabled: soundEnabled,
+                platform: "Desktop"
+            };
+        }
         const supported = typeof Notification !== "undefined" && "serviceWorker" in navigator && "PushManager" in window;
         const permission = typeof Notification !== "undefined" ? Notification.permission : "unsupported";
         const sub = supported ? await getPushSubscription() : null;
@@ -271,6 +286,7 @@
             supported: supported,
             permission: permission,
             subscribed: Boolean(sub),
+            desktop: false,
             isIosNonStandalone: isIosDevice() && !isStandaloneMode(),
             soundEnabled: soundEnabled,
             platform: detectPlatformLabel()
@@ -516,7 +532,9 @@
 
         const statusLabel = document.createElement("span");
         statusLabel.className = "et-notif-push-status";
-        if (state.isIosNonStandalone) {
+        if (state.desktop) {
+            statusLabel.textContent = "Native Desktop Alerts Active";
+        } else if (state.isIosNonStandalone) {
             statusLabel.textContent = "iOS: Share -> Add to Home Screen for push";
         } else if (state.subscribed && state.permission === "granted") {
             statusLabel.textContent = `${state.platform} OS Push Active`;
@@ -529,7 +547,7 @@
         }
         pushBar.appendChild(statusLabel);
 
-        if (!state.isIosNonStandalone && state.supported && !state.subscribed && state.permission !== "denied") {
+        if (!state.desktop && !state.isIosNonStandalone && state.supported && !state.subscribed && state.permission !== "denied") {
             const enableBtn = document.createElement("button");
             enableBtn.type = "button";
             enableBtn.className = "primary-btn small-btn";
