@@ -23,7 +23,8 @@ const knownSubDocs = {
     memories: new Map(),
     notes: new Map(),
     reminders: new Map(),
-    timetable: new Map()
+    timetable: new Map(),
+    screentime: new Map()
 };
 const hydratedSubcollections = new Set();
 
@@ -154,6 +155,35 @@ function normalizeTimetableDoc(slot) {
         notes: typeof slot?.notes === "string" ? slot.notes : "",
         createdAt: slot?.createdAt || new Date().toISOString(),
         updatedAt: slot?.updatedAt || new Date().toISOString()
+    };
+}
+
+function normalizeScreenTimeDoc(doc) {
+    const date = typeof doc?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(doc.date)
+        ? doc.date
+        : (typeof doc?.id === "string" && /^\d{4}-\d{2}-\d{2}$/.test(doc.id) ? doc.id : new Date().toISOString().slice(0, 10));
+    const apps = {};
+    if (doc && doc.apps && typeof doc.apps === "object") {
+        Object.keys(doc.apps).forEach(function(k) {
+            const name = String(k || "").trim().slice(0, 60);
+            const val = Math.max(0, Math.floor(Number(doc.apps[k]) || 0));
+            if (name && val > 0) apps[name] = val;
+        });
+    }
+    const hourly = Array.isArray(doc?.hourly) && doc.hourly.length === 24
+        ? doc.hourly.map(function(n) { return Math.max(0, Math.floor(Number(n) || 0)); })
+        : new Array(24).fill(0);
+    const totalSeconds = Math.max(
+        0,
+        Math.floor(Number(doc?.totalSeconds) || Object.values(apps).reduce(function(acc, v) { return acc + v; }, 0))
+    );
+    return {
+        id: date,
+        date: date,
+        totalSeconds: totalSeconds,
+        apps: apps,
+        hourly: hourly,
+        updatedAt: doc?.updatedAt || new Date().toISOString()
     };
 }
 
@@ -514,6 +544,22 @@ function startRealtimeUserSync(user) {
             }
             if (isRemoteUpdate && window.EasyThereNotifications && window.EasyThereNotifications.notifyAgentUpdate) {
                 window.EasyThereNotifications.notifyAgentUpdate("timetable", sorted.length);
+            }
+        }
+    });
+
+    attachSubcollectionListener(database, user, "screentime", function(docs) {
+        const map = {};
+        docs.map(normalizeScreenTimeDoc).forEach(function(item) {
+            map[item.date] = item;
+        });
+        const nextStr = JSON.stringify(map);
+        if (nextStr !== localStorage.getItem("easy_there_screentime")) {
+            try {
+                localStorage.setItem("easy_there_screentime", nextStr);
+            } catch (e) {}
+            if (window.EasyThereScreenTime && window.EasyThereScreenTime.reload) {
+                window.EasyThereScreenTime.reload();
             }
         }
     });
@@ -999,6 +1045,50 @@ async function fetchTimetableFromCloud() {
     });
 }
 
+async function syncScreenTimeDayToCloud(dayDoc) {
+    const database = getDb();
+    if (!database || !currentUser || !dayDoc) return;
+    const normalized = normalizeScreenTimeDoc(dayDoc);
+    try {
+        await database.collection("users").doc(currentUser.uid).collection("screentime").doc(normalized.date).set(normalized, { merge: true });
+    } catch (e) {
+        if (e && (e.code === "unavailable" || String(e).includes("BLOCKED"))) {
+            db = null;
+        }
+    }
+}
+
+async function fetchScreenTimeFromCloud() {
+    const list = await fetchSubcollection("screentime", normalizeScreenTimeDoc);
+    if (!list) return null;
+    const map = {};
+    list.forEach(function(item) {
+        map[item.date] = item;
+    });
+    return map;
+}
+
+window.EasyThereScreenTimeBridge = {
+    ingestDay: function(dayDoc) {
+        if (!dayDoc || typeof dayDoc !== "object") return;
+        const normalized = normalizeScreenTimeDoc(dayDoc);
+        let map = {};
+        try {
+            map = JSON.parse(localStorage.getItem("easy_there_screentime") || "{}") || {};
+        } catch (e) {
+            map = {};
+        }
+        map[normalized.date] = normalized;
+        try {
+            localStorage.setItem("easy_there_screentime", JSON.stringify(map));
+        } catch (e) {}
+        if (window.EasyThereScreenTime && window.EasyThereScreenTime.reload) {
+            window.EasyThereScreenTime.reload();
+        }
+        syncScreenTimeDayToCloud(normalized);
+    }
+};
+
 async function syncChatsToCloud(chats) {
     const database = getDb();
     if (!database || !currentUser) return;
@@ -1329,6 +1419,8 @@ window.EasyThereFirebase = {
     syncTimetableToCloud: syncTimetableToCloud,
     deleteTimetableSlotFromCloud: deleteTimetableSlotFromCloud,
     fetchTimetableFromCloud: fetchTimetableFromCloud,
+    syncScreenTimeDayToCloud: syncScreenTimeDayToCloud,
+    fetchScreenTimeFromCloud: fetchScreenTimeFromCloud,
     syncChatsToCloud: syncChatsToCloud,
     fetchChatsFromCloud: fetchChatsFromCloud,
     syncAiSettingsToCloud: syncAiSettingsToCloud,

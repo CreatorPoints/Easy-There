@@ -1,0 +1,295 @@
+(function() {
+    const STORAGE_KEY = "easy_there_screentime";
+    const APP_COLORS = [
+        "#60a5fa",
+        "#34d399",
+        "#fbbf24",
+        "#c084fc",
+        "#fb923c",
+        "#818cf8",
+        "#f472b6",
+        "#2dd4bf",
+        "#a3e635",
+        "#94a3b8"
+    ];
+
+    const datePicker = document.getElementById("st-date-picker");
+    const kpiGrid = document.getElementById("st-kpi-grid");
+    const peakHourEl = document.getElementById("st-peak-hour");
+    const hourlyChartEl = document.getElementById("st-hourly-chart");
+    const weekTotalEl = document.getElementById("st-week-total");
+    const weeklyChartEl = document.getElementById("st-weekly-chart");
+    const appCountEl = document.getElementById("st-app-count");
+    const appsListEl = document.getElementById("st-apps-list");
+
+    function getLocalDateIso(dt) {
+        const d = dt || new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+
+    function formatDuration(secs) {
+        const total = Math.max(0, Math.floor(Number(secs) || 0));
+        if (total < 60) return `${total}s`;
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        if (h > 0 && m > 0) return `${h}h ${m}m`;
+        if (h > 0) return `${h}h`;
+        return `${m}m`;
+    }
+
+    function formatShortHour(h) {
+        if (h === 0) return "12a";
+        if (h === 12) return "12p";
+        return h < 12 ? `${h}a` : `${h - 12}p`;
+    }
+
+    function formatShortDay(dateStr) {
+        const parts = dateStr.split("-").map(Number);
+        const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+        return dt.toLocaleDateString([], { weekday: "short" });
+    }
+
+    function loadMap() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            const parsed = raw ? JSON.parse(raw) : {};
+            return parsed && typeof parsed === "object" ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    let selectedDate = getLocalDateIso();
+    if (datePicker) {
+        datePicker.value = selectedDate;
+        datePicker.addEventListener("change", function() {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(datePicker.value)) {
+                selectedDate = datePicker.value;
+                render();
+            }
+        });
+    }
+
+    function getLast7Days(anchorDateStr) {
+        const parts = anchorDateStr.split("-").map(Number);
+        const base = new Date(parts[0], parts[1] - 1, parts[2]);
+        const days = [];
+        for (let i = 6; i >= 0; i--) {
+            const d = new Date(base);
+            d.setDate(base.getDate() - i);
+            days.push(getLocalDateIso(d));
+        }
+        return days;
+    }
+
+    function renderKpis(dayDoc, weekDays, dataMap) {
+        if (!kpiGrid) return;
+        kpiGrid.textContent = "";
+
+        const apps = dayDoc && dayDoc.apps ? Object.entries(dayDoc.apps).sort(function(a, b) { return b[1] - a[1]; }) : [];
+        const totalSecs = dayDoc ? Number(dayDoc.totalSeconds || 0) : 0;
+        const topApp = apps.length > 0 ? apps[0] : null;
+        const activeWeekDays = weekDays.map(function(d) { return dataMap[d] ? Number(dataMap[d].totalSeconds || 0) : 0; }).filter(function(v) { return v > 0; });
+        const weekAvg = activeWeekDays.length > 0
+            ? Math.round(activeWeekDays.reduce(function(a, b) { return a + b; }, 0) / activeWeekDays.length)
+            : 0;
+
+        const cards = [
+            { label: "Total Screen Time", value: formatDuration(totalSecs), sub: selectedDate === getLocalDateIso() ? "Today" : selectedDate },
+            { label: "Top App", value: topApp ? topApp[0] : "—", sub: topApp ? formatDuration(topApp[1]) : "No activity" },
+            { label: "Apps Used", value: String(apps.length), sub: apps.length === 1 ? "1 app tracked" : `${apps.length} apps tracked` },
+            { label: "7-Day Average", value: formatDuration(weekAvg), sub: `${activeWeekDays.length} active day${activeWeekDays.length === 1 ? "" : "s"}` }
+        ];
+
+        cards.forEach(function(c) {
+            const card = document.createElement("div");
+            card.className = "st-kpi-card";
+            const lbl = document.createElement("span");
+            lbl.className = "st-kpi-label";
+            lbl.textContent = c.label;
+            const val = document.createElement("div");
+            val.className = "st-kpi-value";
+            val.textContent = c.value;
+            const sub = document.createElement("span");
+            sub.className = "st-kpi-sub";
+            sub.textContent = c.sub;
+            card.appendChild(lbl);
+            card.appendChild(val);
+            card.appendChild(sub);
+            kpiGrid.appendChild(card);
+        });
+    }
+
+    function renderHourlyChart(dayDoc) {
+        if (!hourlyChartEl) return;
+        hourlyChartEl.textContent = "";
+        const hourly = dayDoc && Array.isArray(dayDoc.hourly) && dayDoc.hourly.length === 24
+            ? dayDoc.hourly.map(function(n) { return Math.max(0, Number(n) || 0); })
+            : new Array(24).fill(0);
+        const maxVal = Math.max(60, Math.max.apply(null, hourly));
+        let peakIdx = -1;
+        let peakVal = 0;
+
+        hourly.forEach(function(val, idx) {
+            if (val > peakVal) {
+                peakVal = val;
+                peakIdx = idx;
+            }
+            const col = document.createElement("div");
+            col.className = "st-bar-col";
+            col.title = `${formatShortHour(idx)}: ${formatDuration(val)}`;
+
+            const track = document.createElement("div");
+            track.className = "st-bar-track";
+            const fill = document.createElement("div");
+            fill.className = "st-bar-fill";
+            fill.style.height = val > 0 ? `${Math.max(4, Math.round((val / maxVal) * 100))}%` : "0%";
+            track.appendChild(fill);
+
+            const label = document.createElement("span");
+            label.className = "st-bar-label";
+            label.textContent = idx % 6 === 0 ? formatShortHour(idx) : "";
+
+            col.appendChild(track);
+            col.appendChild(label);
+            hourlyChartEl.appendChild(col);
+        });
+
+        if (peakHourEl) {
+            peakHourEl.textContent = peakVal > 0 ? `Peak ${formatShortHour(peakIdx)} (${formatDuration(peakVal)})` : "";
+        }
+    }
+
+    function renderWeeklyChart(weekDays, dataMap) {
+        if (!weeklyChartEl) return;
+        weeklyChartEl.textContent = "";
+        const values = weekDays.map(function(d) {
+            return { date: d, secs: dataMap[d] ? Number(dataMap[d].totalSeconds || 0) : 0 };
+        });
+        const maxVal = Math.max(60, Math.max.apply(null, values.map(function(v) { return v.secs; })));
+        const weekSum = values.reduce(function(acc, v) { return acc + v.secs; }, 0);
+
+        if (weekTotalEl) {
+            weekTotalEl.textContent = weekSum > 0 ? `${formatDuration(weekSum)} total` : "";
+        }
+
+        values.forEach(function(entry) {
+            const col = document.createElement("button");
+            col.type = "button";
+            col.className = `st-bar-col st-bar-btn${entry.date === selectedDate ? " active" : ""}`;
+            col.title = `${entry.date}: ${formatDuration(entry.secs)}`;
+            col.addEventListener("click", function() {
+                selectedDate = entry.date;
+                if (datePicker) datePicker.value = selectedDate;
+                render();
+            });
+
+            const track = document.createElement("div");
+            track.className = "st-bar-track";
+            const fill = document.createElement("div");
+            fill.className = `st-bar-fill${entry.date === selectedDate ? " accent" : ""}`;
+            fill.style.height = entry.secs > 0 ? `${Math.max(4, Math.round((entry.secs / maxVal) * 100))}%` : "0%";
+            track.appendChild(fill);
+
+            const label = document.createElement("span");
+            label.className = "st-bar-label";
+            label.textContent = formatShortDay(entry.date);
+
+            col.appendChild(track);
+            col.appendChild(label);
+            weeklyChartEl.appendChild(col);
+        });
+    }
+
+    function renderAppsList(dayDoc) {
+        if (!appsListEl) return;
+        appsListEl.textContent = "";
+        const apps = dayDoc && dayDoc.apps ? Object.entries(dayDoc.apps).sort(function(a, b) { return b[1] - a[1]; }) : [];
+        const total = dayDoc ? Math.max(1, Number(dayDoc.totalSeconds || 0)) : 1;
+
+        if (appCountEl) {
+            appCountEl.textContent = apps.length > 0 ? `${apps.length} app${apps.length === 1 ? "" : "s"}` : "";
+        }
+
+        if (apps.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "projects-empty";
+            empty.textContent = "No screen time recorded for this day yet. Keep Easy There Desktop running in the tray to track automatically.";
+            appsListEl.appendChild(empty);
+            return;
+        }
+
+        apps.forEach(function([appName, secs], idx) {
+            const pct = Math.max(1, Math.round((secs / total) * 100));
+            const color = APP_COLORS[idx % APP_COLORS.length];
+
+            const row = document.createElement("div");
+            row.className = "st-app-row";
+
+            const top = document.createElement("div");
+            top.className = "st-app-top";
+
+            const nameGroup = document.createElement("div");
+            nameGroup.className = "st-app-name-group";
+            const dot = document.createElement("span");
+            dot.className = "tt-dot";
+            dot.style.backgroundColor = color;
+            const nameEl = document.createElement("span");
+            nameEl.className = "st-app-name";
+            nameEl.textContent = appName;
+            nameGroup.appendChild(dot);
+            nameGroup.appendChild(nameEl);
+
+            const stats = document.createElement("span");
+            stats.className = "st-app-stats";
+            stats.textContent = `${formatDuration(secs)} · ${pct}%`;
+
+            top.appendChild(nameGroup);
+            top.appendChild(stats);
+
+            const bar = document.createElement("div");
+            bar.className = "st-app-track";
+            const fill = document.createElement("div");
+            fill.className = "st-app-fill";
+            fill.style.width = `${pct}%`;
+            fill.style.backgroundColor = color;
+            bar.appendChild(fill);
+
+            row.appendChild(top);
+            row.appendChild(bar);
+            appsListEl.appendChild(row);
+        });
+    }
+
+    function render() {
+        const dataMap = loadMap();
+        const dayDoc = dataMap[selectedDate] || null;
+        const weekDays = getLast7Days(selectedDate);
+        renderKpis(dayDoc, weekDays, dataMap);
+        renderHourlyChart(dayDoc);
+        renderWeeklyChart(weekDays, dataMap);
+        renderAppsList(dayDoc);
+    }
+
+    render();
+
+    if (window.EasyThereFirebase) {
+        window.EasyThereFirebase.onUserChanged(async function(user) {
+            if (user && window.EasyThereFirebase.fetchScreenTimeFromCloud) {
+                const cloudMap = await window.EasyThereFirebase.fetchScreenTimeFromCloud();
+                if (cloudMap && typeof cloudMap === "object") {
+                    const localMap = loadMap();
+                    const merged = { ...localMap, ...cloudMap };
+                    try {
+                        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+                    } catch (e) {}
+                    render();
+                }
+            }
+        });
+    }
+
+    window.EasyThereScreenTime = {
+        reload: render
+    };
+})();

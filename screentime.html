@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Easy There - Screen Time</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/favicon-512.png">
+    <meta name="theme-color" content="#0a0a0a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+    <script src="/firebase-app.js"></script>
+</head>
+<body>
+    <div class="app-layout">
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <span class="app-brand">Easy There</span>
+                <button id="sidebar-close" class="icon-button" aria-label="Close sidebar">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <nav class="sidebar-nav">
+                <a href="/" class="nav-item">To-Do</a>
+                <a href="/tasks" class="nav-item">Tasks</a>
+                <a href="/timetable" class="nav-item">Timetable</a>
+                <a href="/screentime" class="nav-item active">Screen Time</a>
+                <a href="/projects" class="nav-item">Projects</a>
+                <a href="/notes" class="nav-item">Notes</a>
+                <a href="/calendar" class="nav-item">Calendar</a>
+                <a href="/ai" class="nav-item">AI</a>
+                <a href="/integrations" class="nav-item">Integrations</a>
+            </nav>
+        </aside>
+        <div class="main-wrapper">
+            <header class="topbar">
+                <button id="sidebar-toggle" class="icon-button" aria-label="Toggle sidebar">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="3" y1="12" x2="21" y2="12"></line>
+                        <line x1="3" y1="6" x2="21" y2="6"></line>
+                        <line x1="3" y1="18" x2="21" y2="18"></line>
+                    </svg>
+                </button>
+                <div class="auth-topbar-slot"></div>
+            </header>
+            <main class="container st-container">
+                <div class="projects-header-row">
+                    <div>
+                        <h1>Screen Time</h1>
+                        <p class="subtitle">App usage tracked locally by Easy There Desktop (app names only, no window titles).</p>
+                    </div>
+                    <input type="date" id="st-date-picker" class="rem-time-field" aria-label="Select date">
+                </div>
+                <hr>
+                <section id="st-kpi-grid" class="st-kpi-grid"></section>
+                <section class="st-charts-grid">
+                    <div class="st-panel">
+                        <div class="st-panel-head">
+                            <span class="st-panel-title">Today by Hour</span>
+                            <span id="st-peak-hour" class="st-panel-meta"></span>
+                        </div>
+                        <div id="st-hourly-chart" class="st-bar-chart st-hourly-chart"></div>
+                    </div>
+                    <div class="st-panel">
+                        <div class="st-panel-head">
+                            <span class="st-panel-title">Last 7 Days</span>
+                            <span id="st-week-total" class="st-panel-meta"></span>
+                        </div>
+                        <div id="st-weekly-chart" class="st-bar-chart st-weekly-chart"></div>
+                    </div>
+                </section>
+                <section class="st-panel">
+                    <div class="st-panel-head">
+                        <span class="st-panel-title">Time by App</span>
+                        <span id="st-app-count" class="st-panel-meta"></span>
+                    </div>
+                    <div id="st-apps-list" class="st-apps-list"></div>
+                </section>
+            </main>
+        </div>
+    </div>
+    <script src="/screentime.js"></script>
+    <script src="/sidebar.js"></script>
+    <script src="/command-palette.js"></script>
+    <script src="/notifications.js"></script>
+    <script src="/sw-register.js"></script>
+</body>
+</html>

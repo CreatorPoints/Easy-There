@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import os
 import signal
 import subprocess
@@ -15,15 +16,21 @@ gi.require_version("AyatanaAppIndicator3", "0.1")
 
 from gi.repository import AyatanaAppIndicator3, Gdk, GLib, Gtk, Notify, WebKit2
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+from screentime_tracker import ScreenTimeTracker
+
 APP_ID = "easy-there"
 APP_NAME = "Easy There"
 APP_URL = "https://easythere.dino.icu"
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 ICON_PATH = os.path.join(REPO_ROOT, "favicon-512.png")
 TRAY_ICON_PATH = os.path.join(REPO_ROOT, "favicon.png")
 DATA_DIR = os.path.expanduser("~/.local/share/easy-there-desktop")
 CACHE_DIR = os.path.expanduser("~/.cache/easy-there-desktop")
+SCREENTIME_FILE = os.path.join(DATA_DIR, "screentime.json")
 AUTOSTART_DIR = os.path.expanduser("~/.config/autostart")
 AUTOSTART_FILE = os.path.join(AUTOSTART_DIR, f"{APP_ID}.desktop")
 APPS_DIR = os.path.expanduser("~/.local/share/applications")
@@ -189,10 +196,33 @@ class EasyThereDesktop:
         self.window.connect("key-press-event", self.on_key_press)
 
         self.indicator = self.build_tray()
+        self.tracker = ScreenTimeTracker(SCREENTIME_FILE, on_flush=self.push_screentime_to_web)
+        self.webview.connect("load-changed", self.on_load_changed)
         self.webview.load_uri(APP_URL)
+        self.tracker.start()
 
         if not self.start_hidden:
             self.window.show_all()
+
+    def push_screentime_to_web(self, day_doc):
+        if not day_doc or self.quitting:
+            return
+        payload = json.dumps(day_doc)
+        js = f"if (window.EasyThereScreenTimeBridge) {{ window.EasyThereScreenTimeBridge.ingestDay({payload}); }}"
+        GLib.idle_add(self._run_js_safe, js)
+
+    def _run_js_safe(self, js):
+        if not self.quitting:
+            try:
+                self.webview.evaluate_javascript(js, -1, None, None, None, None, None)
+            except Exception:
+                pass
+        return False
+
+    def on_load_changed(self, _webview, load_event):
+        if load_event == WebKit2.LoadEvent.FINISHED:
+            for snap in self.tracker.get_recent_snapshots(days=7):
+                self.push_screentime_to_web(snap)
 
     def on_web_process_terminated(self, _webview, reason):
         print(f"Web process terminated: {reason}", file=sys.stderr, flush=True)
@@ -354,6 +384,8 @@ class EasyThereDesktop:
 
     def quit_app(self, _widget=None):
         self.quitting = True
+        if hasattr(self, "tracker") and self.tracker:
+            self.tracker.stop()
         for popup, _view in list(self.popup_windows):
             try:
                 popup.destroy()

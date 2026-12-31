@@ -32,6 +32,10 @@ service cloud.firestore {
       match /timetable/{slotId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
+
+      match /screentime/{dateId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
     }
 
     match /mcp_tokens/{tokenHash} {
