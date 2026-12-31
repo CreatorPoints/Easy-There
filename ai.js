@@ -789,6 +789,21 @@
         if (chatMainEl) {
             chatMainEl.classList.toggle("is-empty", !hasUserMsg);
         }
+        const emptyHeroEl = document.getElementById("ai-empty-hero");
+        if (!hasUserMsg && emptyHeroEl && !emptyHeroEl.dataset.chosen) {
+            const prompts = [
+                "What shall we ponder today?",
+                "What inquiry beckons?",
+                "Where shall our curiosity wander?",
+                "What knot shall we untangle?",
+                "What merits our contemplation?",
+                "Care to mull something over?",
+                "What idea wishes to take shape?",
+                "Which thread shall we pull first?"
+            ];
+            emptyHeroEl.textContent = prompts[Math.floor(Math.random() * prompts.length)];
+            emptyHeroEl.dataset.chosen = "1";
+        }
         if (suggestionsRow) {
             suggestionsRow.classList.add("hidden");
         }
