@@ -5659,18 +5659,25 @@ h2 {
 
 .ai-clean-page {
     max-width: 100%;
-    padding: 0 20px 18px;
-    height: calc(100vh - 56px);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    height: calc(100vh - 58px);
     display: flex;
     flex-direction: column;
+    position: relative;
 }
 
 .ai-clean-header {
     display: flex;
     justify-content: flex-end;
     align-items: center;
-    padding: 10px 0 4px;
+    padding: 10px 18px 4px;
     margin: 0;
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 5;
 }
 
 .ai-clean-toolbar {
@@ -5703,6 +5710,8 @@ h2 {
 .ai-clean-page .ai-workspace {
     flex: 1;
     min-height: 0;
+    height: 100%;
+    margin: 0;
     border: none;
     gap: 0;
     background: transparent;
@@ -5711,19 +5720,22 @@ h2 {
 .ai-clean-page .ai-chats-panel {
     background-color: #0d0d0d;
     border: none;
-    border-right: 1px solid #1c1c1c;
+    border-right: 1px solid #1a1a1a;
     border-radius: 0;
-    padding: 12px 10px;
+    padding: 16px 12px;
+    height: 100%;
+    margin: 0;
 }
 
 .ai-clean-page .ai-chat-main {
     background: transparent;
     border: none;
     border-radius: 0;
-    padding: 0;
+    padding: 48px 20px 16px;
     display: flex;
     flex-direction: column;
     position: relative;
+    height: 100%;
 }
 
 .ai-clean-page .ai-active-chat-bar {
