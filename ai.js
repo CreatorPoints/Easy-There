@@ -784,12 +784,13 @@
         threadEl.innerHTML = "";
 
         const msgList = Array.isArray(active.messages) ? active.messages : [];
+        const hasUserMsg = msgList.some(function(m) { return m && m.role === "user"; });
+        const chatMainEl = document.getElementById("ai-chat-main");
+        if (chatMainEl) {
+            chatMainEl.classList.toggle("is-empty", !hasUserMsg);
+        }
         if (suggestionsRow) {
-            if (msgList.length <= 1) {
-                suggestionsRow.classList.remove("hidden");
-            } else {
-                suggestionsRow.classList.add("hidden");
-            }
+            suggestionsRow.classList.add("hidden");
         }
 
         msgList.forEach(function(msg) {

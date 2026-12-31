@@ -5653,6 +5653,197 @@ h2 {
     border-radius: 999px;
 }
 
+.ai-clean-page {
+    max-width: 100%;
+    padding: 0 20px 18px;
+    height: calc(100vh - 56px);
+    display: flex;
+    flex-direction: column;
+}
+
+.ai-clean-header {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    padding: 10px 0 4px;
+    margin: 0;
+}
+
+.ai-clean-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ai-ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #9ca3af;
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ai-ghost-btn:hover {
+    background-color: #161616;
+    color: #f5f5f5;
+}
+
+.ai-clean-page .ai-workspace {
+    flex: 1;
+    min-height: 0;
+    border: none;
+    gap: 0;
+    background: transparent;
+}
+
+.ai-clean-page .ai-chats-panel {
+    background-color: #0d0d0d;
+    border: none;
+    border-right: 1px solid #1c1c1c;
+    border-radius: 0;
+    padding: 12px 10px;
+}
+
+.ai-clean-page .ai-chat-main {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+}
+
+.ai-clean-page .ai-active-chat-bar {
+    border: none;
+    background: transparent;
+    padding: 4px 8px;
+    justify-content: center;
+    opacity: 0.72;
+}
+
+.ai-clean-page .ai-active-chat-bar:hover {
+    opacity: 1;
+}
+
+.ai-clean-page .ai-active-chat-name {
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: #a3a3a3;
+}
+
+.ai-empty-hero {
+    display: none;
+    text-align: center;
+    font-size: clamp(1.5rem, 3vw, 2rem);
+    font-weight: 500;
+    color: #f5f5f5;
+    letter-spacing: -0.02em;
+    margin-bottom: 22px;
+}
+
+.ai-clean-page .ai-chat-main.is-empty {
+    justify-content: center;
+    align-items: center;
+    padding-bottom: 10vh;
+}
+
+.ai-clean-page .ai-chat-main.is-empty .ai-active-chat-bar,
+.ai-clean-page .ai-chat-main.is-empty .ai-chat-thread {
+    display: none;
+}
+
+.ai-clean-page .ai-chat-main.is-empty .ai-empty-hero {
+    display: block;
+}
+
+.ai-clean-page .ai-chat-thread {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 12px 12px 24px;
+    border: none;
+    background: transparent;
+}
+
+.ai-clean-page .ai-chat-message {
+    max-width: 100%;
+}
+
+.ai-clean-page .assistant-message .ai-msg-content,
+.ai-clean-page .assistant-message .ai-msg-bubble {
+    background: transparent;
+    border: none;
+    padding: 4px 0;
+}
+
+.ai-clean-page .user-message .ai-msg-content,
+.ai-clean-page .user-message .ai-msg-bubble {
+    background-color: #1c1c1c;
+    border: 1px solid #262626;
+    border-radius: 18px;
+    padding: 10px 16px;
+}
+
+.ai-clean-page .assistant-avatar,
+.ai-clean-page .ai-msg-avatar {
+    display: none;
+}
+
+.ai-clean-page .ai-chat-form {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 8px 12px 6px;
+    border: none;
+    background: transparent;
+}
+
+.ai-clean-page .ai-chat-input-wrapper {
+    background-color: #161616;
+    border: 1px solid #2a2a2a;
+    border-radius: 999px;
+    padding: 6px 8px 6px 12px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+    transition: border-color 0.15s ease;
+}
+
+.ai-clean-page .ai-chat-input-wrapper:focus-within {
+    border-color: #404040;
+}
+
+.ai-clean-page .ai-chat-input {
+    background: transparent;
+    font-size: 0.92rem;
+}
+
+.ai-clean-page .ai-search-toggle-btn {
+    border: none;
+    background: transparent;
+    color: #888888;
+    border-radius: 999px;
+    padding: 5px 8px;
+}
+
+.ai-clean-page .ai-search-toggle-btn.active {
+    background: rgba(96, 165, 250, 0.16);
+    color: #93c5fd;
+}
+
+.ai-clean-page .ai-chat-submit {
+    border-radius: 999px;
+    width: 34px;
+    height: 34px;
+}
+
 @media (max-width: 680px) {
     .st-kpi-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
