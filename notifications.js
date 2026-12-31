@@ -214,7 +214,21 @@
         });
     }
 
+    function sendDesktopBridgeNotification(entry) {
+        try {
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.desktopNotify) {
+                window.webkit.messageHandlers.desktopNotify.postMessage(JSON.stringify({
+                    title: entry.title || "Easy There",
+                    body: entry.body || ""
+                }));
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
     async function showOsNotification(entry) {
+        if (sendDesktopBridgeNotification(entry)) return;
         if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
         const opts = {
             body: entry.body || "",
@@ -396,6 +410,16 @@
     }
 
     async function sendTestPush() {
+        if (isDesktopApp()) {
+            notify({
+                title: "Easy There",
+                body: "Native Linux desktop notifications are working.",
+                category: "system",
+                url: "/integrations",
+                forceOs: true
+            });
+            return { ok: true, desktop: true };
+        }
         const sub = await getPushSubscription();
         const idToken = window.EasyThereFirebase && window.EasyThereFirebase.getIdToken
             ? await window.EasyThereFirebase.getIdToken()
@@ -462,9 +486,9 @@
         if (!cfg.silent) playChime();
 
         const isTabHidden = document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
-        const canNativeOs = typeof Notification !== "undefined" && Notification.permission === "granted" && !cfg.inAppOnly;
+        const canNativeOs = isDesktopApp() || (typeof Notification !== "undefined" && Notification.permission === "granted" && !cfg.inAppOnly);
 
-        if (cfg.forceOs || (isTabHidden && canNativeOs)) {
+        if (cfg.forceOs || (isTabHidden && canNativeOs && !cfg.inAppOnly)) {
             showOsNotification(entry);
         } else {
             showToast(entry);

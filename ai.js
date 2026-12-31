@@ -734,7 +734,43 @@
             renameBtn.addEventListener("click", function(e) {
                 e.stopPropagation();
                 selectChat(chat.id);
-                openActiveRename();
+                const input = document.createElement("input");
+                input.type = "text";
+                input.className = "ai-rename-input";
+                input.value = chat.title || "New Chat";
+                input.style.cssText = "width:100%;padding:2px 6px;font-size:0.84rem;";
+                titleSpan.replaceWith(input);
+                input.focus();
+                input.select();
+
+                let done = false;
+                const commit = function() {
+                    if (done) return;
+                    done = true;
+                    const nextVal = input.value.trim();
+                    if (nextVal && nextVal !== chat.title) {
+                        renameChat(chat.id, nextVal);
+                    } else {
+                        renderChatsList();
+                    }
+                };
+                const cancel = function() {
+                    if (done) return;
+                    done = true;
+                    renderChatsList();
+                };
+
+                input.addEventListener("click", function(ev) { ev.stopPropagation(); });
+                input.addEventListener("keydown", function(ev) {
+                    if (ev.key === "Enter") {
+                        ev.preventDefault();
+                        commit();
+                    } else if (ev.key === "Escape") {
+                        ev.preventDefault();
+                        cancel();
+                    }
+                });
+                input.addEventListener("blur", commit);
             });
 
             const deleteBtn = document.createElement("button");

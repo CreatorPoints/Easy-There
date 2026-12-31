@@ -184,6 +184,8 @@ class EasyThereDesktop:
         self.content_manager = WebKit2.UserContentManager()
         self.content_manager.register_script_message_handler("screentimeInterval")
         self.content_manager.connect("script-message-received::screentimeInterval", self.on_interval_message)
+        self.content_manager.register_script_message_handler("desktopNotify")
+        self.content_manager.connect("script-message-received::desktopNotify", self.on_desktop_notify_message)
 
         self.webview = WebKit2.WebView(
             web_context=self.web_context,
@@ -210,6 +212,29 @@ class EasyThereDesktop:
 
         if not self.start_hidden:
             self.window.show_all()
+
+    def on_desktop_notify_message(self, _manager, js_result):
+        try:
+            raw = js_result.get_js_value().to_string()
+            data = json.loads(raw)
+            title = str(data.get("title") or APP_NAME)[:120]
+            body = str(data.get("body") or "")[:300]
+            self.send_native_notification(title, body)
+        except Exception:
+            pass
+
+    def send_native_notification(self, title, body):
+        icon = ICON_PATH if os.path.exists(ICON_PATH) else "dialog-information"
+        n = Notify.Notification.new(title, body, icon)
+        n.set_urgency(Notify.Urgency.NORMAL)
+        try:
+            n.add_action("default", "Open", self.on_notification_clicked, None)
+        except Exception:
+            pass
+        try:
+            n.show()
+        except Exception:
+            pass
 
     def on_interval_message(self, _manager, js_result):
         try:
@@ -325,17 +350,7 @@ class EasyThereDesktop:
     def on_show_notification(self, _webview, notification):
         title = notification.get_title() or APP_NAME
         body = notification.get_body() or ""
-        icon = ICON_PATH if os.path.exists(ICON_PATH) else "dialog-information"
-        n = Notify.Notification.new(title, body, icon)
-        n.set_urgency(Notify.Urgency.NORMAL)
-        try:
-            n.add_action("default", "Open", self.on_notification_clicked, None)
-        except Exception:
-            pass
-        try:
-            n.show()
-        except Exception:
-            pass
+        self.send_native_notification(title, body)
         return True
 
     def on_notification_clicked(self, _notif, _action, _user_data):
