@@ -524,7 +524,7 @@
             isTitleCustom: false,
             createdAt: now.toISOString(),
             updatedAt: now.toISOString(),
-            messages: [createWelcomeMessage()]
+            messages: []
         };
     }
 
@@ -783,7 +783,14 @@
 
         threadEl.innerHTML = "";
 
-        const msgList = Array.isArray(active.messages) ? active.messages : [];
+        const rawList = Array.isArray(active.messages) ? active.messages : [];
+        const msgList = rawList.filter(function(m) {
+            if (!m) return false;
+            if (m.role === "assistant" && typeof m.content === "string" && m.content.startsWith("Hello! I am Easy There AI.")) {
+                return false;
+            }
+            return true;
+        });
         const hasUserMsg = msgList.some(function(m) { return m && m.role === "user"; });
         const chatMainEl = document.getElementById("ai-chat-main");
         if (chatMainEl) {
@@ -1579,6 +1586,26 @@
                 if (cleanedTitle) {
                     active.title = cleanedTitle;
                 }
+            } else if (!active.isTitleCustom && (!active.title || active.title === "New Chat") && prompt) {
+                const titleTarget = active;
+                fetch("/api/ai", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${idToken}`
+                    },
+                    body: JSON.stringify({ action: "title", prompt: prompt })
+                }).then(function(r) {
+                    return r.ok ? r.json() : null;
+                }).then(function(tData) {
+                    const cleaned = tData && tData.title ? sanitizeChatTitle(tData.title) : "";
+                    if (cleaned && !titleTarget.isTitleCustom) {
+                        titleTarget.title = cleaned;
+                        saveChats();
+                        renderChatsList();
+                        renderActiveChatHeader();
+                    }
+                }).catch(function() {});
             }
 
             active.updatedAt = new Date().toISOString();

@@ -303,6 +303,7 @@ module.exports = async function handler(req, res) {
     }
 
     const {
+        action,
         prompt,
         currentDate,
         currentTime,
@@ -324,6 +325,35 @@ module.exports = async function handler(req, res) {
         webSearch,
         githubData
     } = req.body || {};
+
+    if (action === 'title') {
+        const titlePrompt = typeof prompt === 'string' ? prompt.trim().slice(0, 300) : '';
+        if (!titlePrompt) return res.status(400).json({ error: 'Prompt required' });
+        try {
+            const titleResp = await fetch('https://ai.hackclub.com/proxy/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${apiKey}`
+                },
+                body: JSON.stringify({
+                    model: FIXED_MODEL,
+                    max_tokens: 16,
+                    temperature: 0.3,
+                    messages: [
+                        { role: 'system', content: 'Return only a concise 2-4 word title for this chat. No quotes, no punctuation.' },
+                        { role: 'user', content: titlePrompt }
+                    ]
+                })
+            });
+            if (!titleResp.ok) return res.status(502).json({ error: 'Title generation failed' });
+            const titleJson = await titleResp.json();
+            const rawTitle = String(titleJson?.choices?.[0]?.message?.content || '').trim().replace(/^["']|["']$/g, '').slice(0, 48);
+            return res.status(200).json({ title: rawTitle || 'New Chat' });
+        } catch (e) {
+            return res.status(500).json({ error: 'Title generation error' });
+        }
+    }
 
     if ((!prompt || typeof prompt !== 'string' || !prompt.trim()) && (!file || typeof file !== 'object')) {
         return res.status(400).json({ error: 'Prompt or file is required' });
