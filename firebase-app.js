@@ -676,9 +676,16 @@ function renderGlobalAuthUI(user) {
     });
 }
 
+function isDesktopWebView() {
+    return typeof navigator !== "undefined" && String(navigator.userAgent || "").includes("EasyThereDesktop");
+}
+
 function loginWithGoogle() {
     if (!auth) return Promise.reject(new Error("Auth not initialized"));
     const provider = new firebase.auth.GoogleAuthProvider();
+    if (isDesktopWebView()) {
+        return auth.signInWithRedirect(provider);
+    }
     return auth.signInWithPopup(provider).catch(function(err) {
         if (err.message && err.message.includes("CONFIGURATION_NOT_FOUND")) {
             throw new Error("Authentication is not enabled in Firebase Console yet. Please enable Google Sign-In under Authentication > Sign-in method in the Firebase Console.");

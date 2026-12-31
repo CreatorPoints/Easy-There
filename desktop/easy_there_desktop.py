@@ -166,7 +166,13 @@ class EasyThereDesktop:
             self.window.set_icon_from_file(ICON_PATH)
 
         bg = Gdk.RGBA(0.039, 0.039, 0.039, 1.0)
-        self.window.override_background_color(Gtk.StateFlags.NORMAL, bg)
+        css = Gtk.CssProvider()
+        css.load_from_data(b"window { background-color: #0a0a0a; }")
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(),
+            css,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
 
         self.webview = WebKit2.WebView.new_with_context(self.web_context)
         self.webview.set_settings(self.settings)
@@ -312,15 +318,17 @@ class EasyThereDesktop:
 
         popup_view = WebKit2.WebView.new_with_related_view(_webview)
         popup.add(popup_view)
+        popup_view.show()
 
+        entry = (popup, popup_view)
         closed = {"done": False}
 
         def close_popup():
             if closed["done"]:
                 return False
             closed["done"] = True
-            if popup in self.popup_windows:
-                self.popup_windows.remove(popup)
+            if entry in self.popup_windows:
+                self.popup_windows.remove(entry)
             popup.destroy()
             return False
 
@@ -332,20 +340,21 @@ class EasyThereDesktop:
 
         def on_destroy(_win):
             closed["done"] = True
-            if popup in self.popup_windows:
-                self.popup_windows.remove(popup)
+            if entry in self.popup_windows:
+                self.popup_windows.remove(entry)
 
         popup_view.connect("ready-to-show", on_ready)
         popup_view.connect("close", on_close)
         popup_view.connect("decide-policy", self.on_decide_policy)
         popup.connect("destroy", on_destroy)
 
-        self.popup_windows.append(popup)
+        self.popup_windows.append(entry)
+        popup.show_all()
         return popup_view
 
     def quit_app(self, _widget=None):
         self.quitting = True
-        for popup in list(self.popup_windows):
+        for popup, _view in list(self.popup_windows):
             try:
                 popup.destroy()
             except Exception:
