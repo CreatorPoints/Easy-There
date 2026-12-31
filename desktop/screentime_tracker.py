@@ -1,3 +1,5 @@
+import ctypes
+import ctypes.util
 import json
 import os
 import re
@@ -8,6 +10,7 @@ from datetime import datetime
 
 ALLOWED_INTERVALS = (1, 5, 10, 30, 60, 600)
 DEFAULT_INTERVAL = 5
+IDLE_THRESHOLD_SECONDS = 120
 
 APP_ALIASES = {
     "brave-browser": "Brave",
@@ -52,6 +55,48 @@ def normalize_app_name(raw_class):
     if not clean:
         return ""
     return clean[:40].title() if clean.islower() else clean[:40]
+
+
+class _XScreenSaverInfo(ctypes.Structure):
+    _fields_ = [
+        ("window", ctypes.c_ulong),
+        ("state", ctypes.c_int),
+        ("kind", ctypes.c_int),
+        ("til_or_since", ctypes.c_ulong),
+        ("idle", ctypes.c_ulong),
+        ("event_mask", ctypes.c_ulong),
+    ]
+
+
+def get_x11_idle_seconds():
+    try:
+        x11_name = ctypes.util.find_library("X11")
+        xss_name = ctypes.util.find_library("Xss")
+        if not x11_name or not xss_name:
+            return 0
+        x11 = ctypes.cdll.LoadLibrary(x11_name)
+        xss = ctypes.cdll.LoadLibrary(xss_name)
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        xss.XScreenSaverQueryInfo.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_XScreenSaverInfo)]
+        xss.XScreenSaverQueryInfo.restype = ctypes.c_int
+
+        display = x11.XOpenDisplay(None)
+        if not display:
+            return 0
+        try:
+            root = x11.XDefaultRootWindow(display)
+            info = _XScreenSaverInfo()
+            if xss.XScreenSaverQueryInfo(display, root, ctypes.byref(info)):
+                return int(info.idle // 1000)
+        finally:
+            x11.XCloseDisplay(display)
+    except Exception:
+        pass
+    return 0
 
 
 def get_active_app_name():
@@ -203,9 +248,12 @@ class ScreenTimeTracker:
                 break
 
             now_mono = time.monotonic()
-            elapsed = max(1, int(round(now_mono - last_poll)))
+            raw_elapsed = now_mono - last_poll
             last_poll = now_mono
-            self._tick(elapsed)
+            max_step = max(poll_step * 2, 15)
+            elapsed = max(1, int(round(min(raw_elapsed, max_step))))
+            if get_x11_idle_seconds() < IDLE_THRESHOLD_SECONDS:
+                self._tick(elapsed)
 
             interval = self.get_interval()
             if self.on_flush and self._dirty and (now_mono - self._last_flush >= interval):
