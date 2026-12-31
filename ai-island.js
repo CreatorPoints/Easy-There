@@ -158,12 +158,191 @@
         }
     }
 
+    function safeLinkUrl(raw) {
+        const s = String(raw || "").trim();
+        if (s.startsWith("/")) return s;
+        try {
+            const u = new URL(s);
+            if (u.protocol === "https:" || u.protocol === "http:") return u.toString();
+        } catch (e) {}
+        return "";
+    }
+
+    function appendInlineMarkdown(parent, text) {
+        const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\)|\*[^*\n]+\*)/g;
+        let lastIdx = 0;
+        let match;
+        while ((match = pattern.exec(text)) !== null) {
+            if (match.index > lastIdx) {
+                parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+            }
+            const tok = match[0];
+            if (tok.startsWith("`") && tok.endsWith("`")) {
+                const code = document.createElement("code");
+                code.className = "ai-md-code";
+                code.textContent = tok.slice(1, -1);
+                parent.appendChild(code);
+            } else if (tok.startsWith("**") && tok.endsWith("**")) {
+                const strong = document.createElement("strong");
+                strong.textContent = tok.slice(2, -2);
+                parent.appendChild(strong);
+            } else if (tok.startsWith("[")) {
+                const linkMatch = tok.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+                const href = linkMatch ? safeLinkUrl(linkMatch[2]) : "";
+                if (linkMatch && href) {
+                    const a = document.createElement("a");
+                    a.className = "ai-md-link";
+                    a.href = href;
+                    a.target = "_blank";
+                    a.rel = "noopener noreferrer";
+                    a.textContent = linkMatch[1];
+                    parent.appendChild(a);
+                } else {
+                    parent.appendChild(document.createTextNode(tok));
+                }
+            } else if (tok.startsWith("*") && tok.endsWith("*")) {
+                const em = document.createElement("em");
+                em.textContent = tok.slice(1, -1);
+                parent.appendChild(em);
+            } else {
+                parent.appendChild(document.createTextNode(tok));
+            }
+            lastIdx = pattern.lastIndex;
+        }
+        if (lastIdx < text.length) {
+            parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+        }
+    }
+
+    function renderMarkdownInto(container, markdown) {
+        container.textContent = "";
+        const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
+        let listEl = null;
+        let listType = "";
+        let inCode = false;
+        let codeLines = [];
+
+        const closeList = function() {
+            listEl = null;
+            listType = "";
+        };
+
+        for (let i = 0; i < lines.length; i++) {
+            const rawLine = lines[i];
+            const trimmed = rawLine.trim();
+
+            if (trimmed.startsWith("```")) {
+                closeList();
+                if (!inCode) {
+                    inCode = true;
+                    codeLines = [];
+                } else {
+                    const pre = document.createElement("pre");
+                    pre.className = "ai-md-pre";
+                    const code = document.createElement("code");
+                    code.textContent = codeLines.join("\n");
+                    pre.appendChild(code);
+                    container.appendChild(pre);
+                    inCode = false;
+                    codeLines = [];
+                }
+                continue;
+            }
+
+            if (inCode) {
+                codeLines.push(rawLine);
+                continue;
+            }
+
+            if (!trimmed) {
+                closeList();
+                continue;
+            }
+
+            const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+            if (headingMatch) {
+                closeList();
+                const level = Math.min(4, Math.max(2, headingMatch[1].length));
+                const h = document.createElement(`h${level}`);
+                h.className = "ai-md-heading";
+                appendInlineMarkdown(h, headingMatch[2]);
+                container.appendChild(h);
+                continue;
+            }
+
+            const taskMatch = rawLine.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+            if (taskMatch) {
+                if (listType !== "task") {
+                    listEl = document.createElement("ul");
+                    listEl.className = "ai-md-list ai-md-task-list";
+                    container.appendChild(listEl);
+                    listType = "task";
+                }
+                const li = document.createElement("li");
+                li.className = "ai-md-task-item";
+                const box = document.createElement("span");
+                box.className = `ai-md-check${taskMatch[1].toLowerCase() === "x" ? " checked" : ""}`;
+                box.textContent = taskMatch[1].toLowerCase() === "x" ? "✓" : "";
+                const span = document.createElement("span");
+                appendInlineMarkdown(span, taskMatch[2]);
+                li.appendChild(box);
+                li.appendChild(span);
+                listEl.appendChild(li);
+                continue;
+            }
+
+            const ulMatch = rawLine.match(/^\s*[-*]\s+(.*)$/);
+            if (ulMatch) {
+                if (listType !== "ul") {
+                    listEl = document.createElement("ul");
+                    listEl.className = "ai-md-list";
+                    container.appendChild(listEl);
+                    listType = "ul";
+                }
+                const li = document.createElement("li");
+                appendInlineMarkdown(li, ulMatch[1]);
+                listEl.appendChild(li);
+                continue;
+            }
+
+            const olMatch = rawLine.match(/^\s*\d+\.\s+(.*)$/);
+            if (olMatch) {
+                if (listType !== "ol") {
+                    listEl = document.createElement("ol");
+                    listEl.className = "ai-md-list";
+                    container.appendChild(listEl);
+                    listType = "ol";
+                }
+                const li = document.createElement("li");
+                appendInlineMarkdown(li, olMatch[1]);
+                listEl.appendChild(li);
+                continue;
+            }
+
+            closeList();
+            const p = document.createElement("p");
+            p.className = "ai-md-p";
+            appendInlineMarkdown(p, trimmed);
+            container.appendChild(p);
+        }
+
+        if (inCode && codeLines.length > 0) {
+            const pre = document.createElement("pre");
+            pre.className = "ai-md-pre";
+            const code = document.createElement("code");
+            code.textContent = codeLines.join("\n");
+            pre.appendChild(code);
+            container.appendChild(pre);
+        }
+    }
+
     function showResponse(text, isError) {
-        responseEl.textContent = text;
         if (isError) {
+            responseEl.textContent = text;
             responseEl.classList.add("ai-error-text");
         } else {
             responseEl.classList.remove("ai-error-text");
+            renderMarkdownInto(responseEl, text);
         }
         card.classList.remove("hidden");
     }
