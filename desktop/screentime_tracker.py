@@ -6,7 +6,9 @@ import threading
 import time
 from datetime import datetime
 
-POLL_SECONDS = 5
+ALLOWED_INTERVALS = (1, 5, 10, 30, 60, 600)
+DEFAULT_INTERVAL = 5
+
 APP_ALIASES = {
     "brave-browser": "Brave",
     "brave": "Brave",
@@ -79,14 +81,33 @@ def get_active_app_name():
 
 
 class ScreenTimeTracker:
-    def __init__(self, storage_path, on_flush=None):
+    def __init__(self, storage_path, on_flush=None, interval_seconds=DEFAULT_INTERVAL):
         self.storage_path = storage_path
         self.on_flush = on_flush
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
+        self.wake_event = threading.Event()
         self.thread = None
+        self.interval_seconds = interval_seconds if interval_seconds in ALLOWED_INTERVALS else DEFAULT_INTERVAL
         self.data = self._load()
         self._last_flush = 0.0
+        self._dirty = False
+
+    def set_interval(self, seconds):
+        try:
+            val = int(seconds)
+        except Exception:
+            return False
+        if val not in ALLOWED_INTERVALS:
+            return False
+        with self.lock:
+            self.interval_seconds = val
+        self.wake_event.set()
+        return True
+
+    def get_interval(self):
+        with self.lock:
+            return self.interval_seconds
 
     def _load(self):
         try:
@@ -157,26 +178,40 @@ class ScreenTimeTracker:
                 })
             return out
 
-    def _tick(self):
+    def _tick(self, elapsed_seconds):
         app_name = get_active_app_name()
-        if not app_name:
+        if not app_name or elapsed_seconds <= 0:
             return
         now = datetime.now()
         date_str = now.strftime("%Y-%m-%d")
         hour = now.hour
         with self.lock:
             bucket = self._ensure_day(date_str)
-            bucket["totalSeconds"] = int(bucket.get("totalSeconds", 0)) + POLL_SECONDS
-            bucket["apps"][app_name] = int(bucket["apps"].get(app_name, 0)) + POLL_SECONDS
-            bucket["hourly"][hour] = int(bucket["hourly"][hour]) + POLL_SECONDS
+            bucket["totalSeconds"] = int(bucket.get("totalSeconds", 0)) + elapsed_seconds
+            bucket["apps"][app_name] = int(bucket["apps"].get(app_name, 0)) + elapsed_seconds
+            bucket["hourly"][hour] = int(bucket["hourly"][hour]) + elapsed_seconds
+            self._dirty = True
             self._save()
 
     def _loop(self):
-        while not self.stop_event.wait(POLL_SECONDS):
-            self._tick()
+        last_poll = time.monotonic()
+        while not self.stop_event.is_set():
+            poll_step = 1 if self.get_interval() == 1 else min(self.get_interval(), 5)
+            self.wake_event.wait(poll_step)
+            self.wake_event.clear()
+            if self.stop_event.is_set():
+                break
+
             now_mono = time.monotonic()
-            if self.on_flush and (now_mono - self._last_flush >= 30.0):
+            elapsed = max(1, int(round(now_mono - last_poll)))
+            last_poll = now_mono
+            self._tick(elapsed)
+
+            interval = self.get_interval()
+            if self.on_flush and self._dirty and (now_mono - self._last_flush >= interval):
                 self._last_flush = now_mono
+                with self.lock:
+                    self._dirty = False
                 try:
                     self.on_flush(self.get_today_snapshot())
                 except Exception:
@@ -191,5 +226,6 @@ class ScreenTimeTracker:
 
     def stop(self):
         self.stop_event.set()
+        self.wake_event.set()
         with self.lock:
             self._save()

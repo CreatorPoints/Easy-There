@@ -181,7 +181,14 @@ class EasyThereDesktop:
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
 
-        self.webview = WebKit2.WebView.new_with_context(self.web_context)
+        self.content_manager = WebKit2.UserContentManager()
+        self.content_manager.register_script_message_handler("screentimeInterval")
+        self.content_manager.connect("script-message-received::screentimeInterval", self.on_interval_message)
+
+        self.webview = WebKit2.WebView(
+            web_context=self.web_context,
+            user_content_manager=self.content_manager,
+        )
         self.webview.set_settings(self.settings)
         self.webview.set_background_color(bg)
 
@@ -204,6 +211,14 @@ class EasyThereDesktop:
         if not self.start_hidden:
             self.window.show_all()
 
+    def on_interval_message(self, _manager, js_result):
+        try:
+            val = js_result.get_js_value().to_int32()
+            if hasattr(self, "tracker") and self.tracker:
+                self.tracker.set_interval(val)
+        except Exception:
+            pass
+
     def push_screentime_to_web(self, day_doc):
         if not day_doc or self.quitting:
             return
@@ -223,6 +238,10 @@ class EasyThereDesktop:
         if load_event == WebKit2.LoadEvent.FINISHED:
             for snap in self.tracker.get_recent_snapshots(days=7):
                 self.push_screentime_to_web(snap)
+            self._run_js_safe(
+                "if (window.EasyThereScreenTime && window.EasyThereScreenTime.getInterval) { "
+                "try { window.webkit.messageHandlers.screentimeInterval.postMessage(window.EasyThereScreenTime.getInterval()); } catch(e) {} }"
+            )
 
     def on_web_process_terminated(self, _webview, reason):
         print(f"Web process terminated: {reason}", file=sys.stderr, flush=True)

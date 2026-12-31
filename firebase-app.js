@@ -390,6 +390,21 @@ function handleRootDocSnapshot(database, user, doc) {
             document.dispatchEvent(new CustomEvent("easythere:integrations-updated"));
         }
     }
+
+    if (data.integrations && [1, 5, 10, 30, 60, 600].includes(Number(data.integrations.screentimeInterval))) {
+        const nextInterval = String(Number(data.integrations.screentimeInterval));
+        if (localStorage.getItem("easy_there_screentime_interval") !== nextInterval) {
+            try {
+                localStorage.setItem("easy_there_screentime_interval", nextInterval);
+            } catch (e) {}
+            try {
+                if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.screentimeInterval) {
+                    window.webkit.messageHandlers.screentimeInterval.postMessage(Number(nextInterval));
+                }
+            } catch (e) {}
+            document.dispatchEvent(new CustomEvent("easythere:screentime-interval-updated"));
+        }
+    }
 }
 
 function attachSubcollectionListener(database, user, subName, onDocsReady) {

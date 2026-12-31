@@ -61,7 +61,17 @@
                         <h1>Screen Time</h1>
                         <p class="subtitle">App usage tracked locally by Easy There Desktop (app names only, no window titles).</p>
                     </div>
-                    <input type="date" id="st-date-picker" class="rem-time-field" aria-label="Select date">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <select id="st-interval-select" class="pw-select" aria-label="Update interval">
+                            <option value="1">Live: 1s</option>
+                            <option value="5" selected>Live: 5s</option>
+                            <option value="10">Live: 10s</option>
+                            <option value="30">Live: 30s</option>
+                            <option value="60">Live: 1m</option>
+                            <option value="600">Live: 10m</option>
+                        </select>
+                        <input type="date" id="st-date-picker" class="rem-time-field" aria-label="Select date">
+                    </div>
                 </div>
                 <hr>
                 <section id="st-kpi-grid" class="st-kpi-grid"></section>

@@ -1,5 +1,7 @@
 (function() {
     const STORAGE_KEY = "easy_there_screentime";
+    const INTERVAL_KEY = "easy_there_screentime_interval";
+    const ALLOWED_INTERVALS = [1, 5, 10, 30, 60, 600];
     const APP_COLORS = [
         "#60a5fa",
         "#34d399",
@@ -13,6 +15,7 @@
         "#94a3b8"
     ];
 
+    const intervalSelect = document.getElementById("st-interval-select");
     const datePicker = document.getElementById("st-date-picker");
     const kpiGrid = document.getElementById("st-kpi-grid");
     const peakHourEl = document.getElementById("st-peak-hour");
@@ -59,7 +62,40 @@
         }
     }
 
+    function loadInterval() {
+        const raw = Number(localStorage.getItem(INTERVAL_KEY) || "5");
+        return ALLOWED_INTERVALS.includes(raw) ? raw : 5;
+    }
+
+    function notifyDesktopInterval(val) {
+        try {
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.screentimeInterval) {
+                window.webkit.messageHandlers.screentimeInterval.postMessage(val);
+            }
+        } catch (e) {}
+    }
+
+    function applyInterval(val, syncCloud) {
+        const clean = ALLOWED_INTERVALS.includes(Number(val)) ? Number(val) : 5;
+        localStorage.setItem(INTERVAL_KEY, String(clean));
+        if (intervalSelect) intervalSelect.value = String(clean);
+        notifyDesktopInterval(clean);
+        if (syncCloud && window.EasyThereFirebase && window.EasyThereFirebase.syncIntegrationsToCloud) {
+            window.EasyThereFirebase.syncIntegrationsToCloud({
+                screentimeInterval: clean
+            });
+        }
+    }
+
     let selectedDate = getLocalDateIso();
+    if (intervalSelect) {
+        const initialInterval = loadInterval();
+        intervalSelect.value = String(initialInterval);
+        notifyDesktopInterval(initialInterval);
+        intervalSelect.addEventListener("change", function() {
+            applyInterval(intervalSelect.value, true);
+        });
+    }
     if (datePicker) {
         datePicker.value = selectedDate;
         datePicker.addEventListener("change", function() {
@@ -275,6 +311,12 @@
 
     if (window.EasyThereFirebase) {
         window.EasyThereFirebase.onUserChanged(async function(user) {
+            if (user && window.EasyThereFirebase.fetchIntegrationsFromCloud) {
+                const cloudInt = await window.EasyThereFirebase.fetchIntegrationsFromCloud();
+                if (cloudInt && ALLOWED_INTERVALS.includes(Number(cloudInt.screentimeInterval))) {
+                    applyInterval(cloudInt.screentimeInterval, false);
+                }
+            }
             if (user && window.EasyThereFirebase.fetchScreenTimeFromCloud) {
                 const cloudMap = await window.EasyThereFirebase.fetchScreenTimeFromCloud();
                 if (cloudMap && typeof cloudMap === "object") {
@@ -289,7 +331,12 @@
         });
     }
 
+    document.addEventListener("easythere:screentime-interval-updated", function() {
+        applyInterval(loadInterval(), false);
+    });
+
     window.EasyThereScreenTime = {
-        reload: render
+        reload: render,
+        getInterval: loadInterval
     };
 })();
