@@ -1625,7 +1625,7 @@
                 if (cleanedTitle) {
                     active.title = cleanedTitle;
                 }
-            } else if (!active.isTitleCustom && (!active.title || active.title === "New Chat") && prompt) {
+            } else if (!active.isTitleCustom && (!active.title || active.title === "New Chat") && text) {
                 const titleTarget = active;
                 fetch("/api/ai", {
                     method: "POST",
@@ -1633,7 +1633,7 @@
                         "Content-Type": "application/json",
                         "Authorization": `Bearer ${idToken}`
                     },
-                    body: JSON.stringify({ action: "title", prompt: prompt })
+                    body: JSON.stringify({ action: "title", prompt: text })
                 }).then(function(r) {
                     return r.ok ? r.json() : null;
                 }).then(function(tData) {
