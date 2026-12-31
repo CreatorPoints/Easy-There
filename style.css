@@ -5657,6 +5657,7 @@ h2 {
     border-radius: 999px;
 }
 
+.container.ai-page-container.ai-clean-page,
 .ai-clean-page {
     max-width: 100%;
     width: 100%;
@@ -5700,6 +5701,16 @@ h2 {
     font-weight: 500;
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ai-clean-page .ai-chats-toggle-btn {
+    display: none;
+}
+
+@media (max-width: 900px) {
+    .ai-clean-page .ai-chats-toggle-btn {
+        display: inline-flex;
+    }
 }
 
 .ai-ghost-btn:hover {
