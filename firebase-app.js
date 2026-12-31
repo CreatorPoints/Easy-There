@@ -330,6 +330,34 @@ function handleRootDocSnapshot(database, user, doc) {
             try {
                 localStorage.setItem("easy_there_github_data", ghStr);
             } catch (e) {}
+            document.dispatchEvent(new CustomEvent("easythere:integrations-updated"));
+        }
+    }
+
+    if (data.integrations && data.integrations.gcal && typeof data.integrations.gcal === "object") {
+        const gcal = data.integrations.gcal;
+        const connectedStr = gcal.connected ? "true" : "false";
+        const eventsStr = JSON.stringify(gcal.events && typeof gcal.events === "object" ? gcal.events : {});
+        let gcalChanged = false;
+        if (localStorage.getItem(GCAL_CONNECTED_KEY) !== connectedStr) {
+            try {
+                localStorage.setItem(GCAL_CONNECTED_KEY, connectedStr);
+            } catch (e) {}
+            gcalChanged = true;
+        }
+        if (gcal.connected && localStorage.getItem(GCAL_STORAGE_KEY) !== eventsStr) {
+            try {
+                localStorage.setItem(GCAL_STORAGE_KEY, eventsStr);
+            } catch (e) {}
+            gcalChanged = true;
+        } else if (!gcal.connected && localStorage.getItem(GCAL_STORAGE_KEY)) {
+            try {
+                localStorage.removeItem(GCAL_STORAGE_KEY);
+            } catch (e) {}
+            gcalChanged = true;
+        }
+        if (gcalChanged) {
+            document.dispatchEvent(new CustomEvent("easythere:integrations-updated"));
         }
     }
 }
@@ -1227,6 +1255,13 @@ async function connectGoogleCalendar() {
     const events = await fetchGoogleCalendarEvents(accessToken);
     localStorage.setItem(GCAL_STORAGE_KEY, JSON.stringify(events));
     localStorage.setItem(GCAL_CONNECTED_KEY, "true");
+    syncIntegrationsToCloud({
+        gcal: {
+            connected: true,
+            events: events,
+            updatedAt: new Date().toISOString()
+        }
+    });
     return events;
 }
 
@@ -1239,6 +1274,13 @@ async function refreshGoogleCalendar() {
         const events = await fetchGoogleCalendarEvents(token);
         localStorage.setItem(GCAL_STORAGE_KEY, JSON.stringify(events));
         localStorage.setItem(GCAL_CONNECTED_KEY, "true");
+        syncIntegrationsToCloud({
+            gcal: {
+                connected: true,
+                events: events,
+                updatedAt: new Date().toISOString()
+            }
+        });
         return events;
     } catch (e) {
         return connectGoogleCalendar();
@@ -1249,6 +1291,13 @@ function disconnectGoogleCalendar() {
     localStorage.setItem(GCAL_CONNECTED_KEY, "false");
     localStorage.removeItem(GCAL_STORAGE_KEY);
     localStorage.removeItem(GCAL_TOKEN_KEY);
+    syncIntegrationsToCloud({
+        gcal: {
+            connected: false,
+            events: {},
+            updatedAt: new Date().toISOString()
+        }
+    });
 }
 
 window.EasyThereFirebase = {

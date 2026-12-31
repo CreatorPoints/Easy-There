@@ -757,12 +757,26 @@ if (window.EasyThereFirebase) {
                 if (cloudIntegrations.github) {
                     localStorage.setItem("easy_there_github_data", JSON.stringify(cloudIntegrations.github));
                 }
+                if (cloudIntegrations.gcal && typeof cloudIntegrations.gcal === "object") {
+                    localStorage.setItem("easy_there_gcal_connected", cloudIntegrations.gcal.connected ? "true" : "false");
+                    if (cloudIntegrations.gcal.connected && cloudIntegrations.gcal.events && typeof cloudIntegrations.gcal.events === "object") {
+                        localStorage.setItem("easy_there_gcal_events", JSON.stringify(cloudIntegrations.gcal.events));
+                    } else if (!cloudIntegrations.gcal.connected) {
+                        localStorage.removeItem("easy_there_gcal_events");
+                    }
+                }
                 updateGitHubUI();
+                updateUI();
             }
         }
         refreshPushUI();
     });
 }
+
+document.addEventListener("easythere:integrations-updated", function() {
+    updateGitHubUI();
+    updateUI();
+});
 
 const pushStatusBadge = document.getElementById("push-status-badge");
 const pushEnableBtn = document.getElementById("push-enable-btn");
