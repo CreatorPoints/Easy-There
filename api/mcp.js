@@ -11,6 +11,7 @@ const READ_ONLY_TOOLS = new Set([
     'get_note',
     'list_reminders',
     'list_timetable',
+    'get_screentime',
     'get_agenda',
     'search_all'
 ]);
@@ -601,6 +602,17 @@ const TOOLS = [
                 id: { type: 'string', description: 'Reminder ID (rem_...)' }
             },
             required: ['id']
+        }
+    },
+    {
+        name: 'get_screentime',
+        description: 'Get Screen Time app usage and hourly/daily totals synced from Easy There Desktop. Provide optional date (YYYY-MM-DD) or days range (1-30, default 7).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                date: { type: 'string', description: 'Optional single YYYY-MM-DD date' },
+                days: { type: 'number', description: 'Optional number of recent days to return (1-30, default 7)' }
+            }
         }
     },
     {
@@ -1314,6 +1326,74 @@ async function executeTool(name, args, ctx) {
         return { ok: true, deletedId: args.id };
     }
 
+    if (name === 'get_screentime') {
+        const formatDur = secs => {
+            const total = Math.max(0, Math.floor(Number(secs) || 0));
+            if (total < 60) return `${total}s`;
+            const h = Math.floor(total / 3600);
+            const m = Math.floor((total % 3600) / 60);
+            if (h > 0 && m > 0) return `${h}h ${m}m`;
+            if (h > 0) return `${h}h`;
+            return `${m}m`;
+        };
+        const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/screentime`);
+        const singleDate = typeof args.date === 'string' && fsHelper.isValidCalendarDate(args.date) ? args.date : null;
+        const maxDays = Math.max(1, Math.min(30, Number(args.days) || 7));
+
+        let rows = docs.map(d => {
+            const data = d.data || {};
+            const date = typeof data.date === 'string' ? data.date : d.id;
+            const appsObj = data.apps && typeof data.apps === 'object' ? data.apps : {};
+            const totalSeconds = Math.max(0, Math.floor(Number(data.totalSeconds) || Object.values(appsObj).reduce((a, b) => a + (Number(b) || 0), 0)));
+            const apps = Object.entries(appsObj)
+                .map(([app, s]) => ({ app, seconds: Math.max(0, Math.floor(Number(s) || 0)) }))
+                .filter(x => x.seconds > 0)
+                .sort((a, b) => b.seconds - a.seconds)
+                .map(x => ({
+                    ...x,
+                    formatted: formatDur(x.seconds),
+                    percent: totalSeconds > 0 ? Math.round((x.seconds / totalSeconds) * 100) : 0
+                }));
+            return {
+                date,
+                totalSeconds,
+                totalFormatted: formatDur(totalSeconds),
+                apps,
+                hourly: Array.isArray(data.hourly) ? data.hourly : []
+            };
+        }).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
+
+        rows.sort((a, b) => a.date.localeCompare(b.date));
+        rows = singleDate ? rows.filter(r => r.date === singleDate) : rows.slice(-maxDays);
+
+        const aggApps = {};
+        let grandTotal = 0;
+        rows.forEach(r => {
+            grandTotal += r.totalSeconds;
+            r.apps.forEach(a => {
+                aggApps[a.app] = (aggApps[a.app] || 0) + a.seconds;
+            });
+        });
+        const topApps = Object.entries(aggApps)
+            .sort((a, b) => b[1] - a[1])
+            .map(([app, seconds]) => ({
+                app,
+                seconds,
+                formatted: formatDur(seconds),
+                percent: grandTotal > 0 ? Math.round((seconds / grandTotal) * 100) : 0
+            }));
+
+        return {
+            days: rows,
+            totals: {
+                dayCount: rows.length,
+                totalSeconds: grandTotal,
+                totalFormatted: formatDur(grandTotal),
+                apps: topApps
+            }
+        };
+    }
+
     if (name === 'list_timetable') {
         const docs = await fsHelper.listCollection(projectId, accessToken, `users/${uidEnc}/timetable`);
         const filterDay = args.day !== undefined && args.day !== null && args.day !== '' ? parseTimetableDay(args.day) : null;
@@ -1616,7 +1696,7 @@ async function handleJsonRpcMessage(msg, ctx) {
                     prompts: { listChanged: false }
                 },
                 serverInfo: { name: 'easy-there-mcp', version: '2.0.0' },
-                instructions: 'Always use strict YYYY-MM-DD calendar dates, 24h HH:MM times, and IANA timezone strings (e.g. Asia/Kolkata, UTC). Prefer immutable IDs (todo_..., rem_..., tt_..., evt_..., mem_..., proj_..., task_..., note_...) or project slugs over titles. On projects and notes, use appendNotes/appendContent instead of overwriting full Markdown unless intentionally replacing all content. Prefer archive_project over delete_project. Use list_reminders/add_reminder/update_reminder/toggle_reminder/delete_reminder for recurring or date-scheduled Tasks reminders, and list_timetable/add_timetable_slot/update_timetable_slot/delete_timetable_slot/replace_timetable for the daily Timetable.'
+                instructions: 'Always use strict YYYY-MM-DD calendar dates, 24h HH:MM times, and IANA timezone strings (e.g. Asia/Kolkata, UTC). Prefer immutable IDs (todo_..., rem_..., tt_..., evt_..., mem_..., proj_..., task_..., note_...) or project slugs over titles. On projects and notes, use appendNotes/appendContent instead of overwriting full Markdown unless intentionally replacing all content. Prefer archive_project over delete_project. Use list_reminders/add_reminder/update_reminder/toggle_reminder/delete_reminder for recurring or date-scheduled Tasks reminders, list_timetable/add_timetable_slot/update_timetable_slot/delete_timetable_slot/replace_timetable for the daily Timetable, and get_screentime for Screen Time usage.'
             }
         };
     }
@@ -1719,7 +1799,8 @@ async function handleJsonRpcMessage(msg, ctx) {
             { uri: 'easythere://memories', name: 'AI Memories', mimeType: 'application/json' },
             { uri: 'easythere://notes', name: 'Standalone Notes', mimeType: 'application/json' },
             { uri: 'easythere://reminders', name: 'Scheduled Tasks & Reminders', mimeType: 'application/json' },
-            { uri: 'easythere://timetable', name: 'Daily Timetable', mimeType: 'application/json' }
+            { uri: 'easythere://timetable', name: 'Daily Timetable', mimeType: 'application/json' },
+            { uri: 'easythere://screentime', name: 'Screen Time Summary', mimeType: 'application/json' }
         ];
         projDocs.forEach(d => {
             const slug = fsHelper.getProjectSlug(d.data);
@@ -1756,6 +1837,10 @@ async function handleJsonRpcMessage(msg, ctx) {
         }
         if (uri === 'easythere://timetable') {
             const data = await executeTool('list_timetable', {}, ctx);
+            return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
+        }
+        if (uri === 'easythere://screentime') {
+            const data = await executeTool('get_screentime', {}, ctx);
             return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] } };
         }
         if (uri === 'easythere://reminders') {
