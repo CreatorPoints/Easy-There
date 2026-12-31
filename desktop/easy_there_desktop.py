@@ -176,6 +176,7 @@ class EasyThereDesktop:
         self.webview.connect("show-notification", self.on_show_notification)
         self.webview.connect("decide-policy", self.on_decide_policy)
         self.webview.connect("create", self.on_create_popup)
+        self.webview.connect("web-process-terminated", self.on_web_process_terminated)
 
         self.window.add(self.webview)
         self.window.connect("delete-event", self.on_delete_event)
@@ -186,6 +187,10 @@ class EasyThereDesktop:
 
         if not self.start_hidden:
             self.window.show_all()
+
+    def on_web_process_terminated(self, _webview, reason):
+        print(f"Web process terminated: {reason}", file=sys.stderr, flush=True)
+        GLib.timeout_add(300, lambda: (self.webview.reload(), False)[1])
 
     def build_tray(self):
         icon = TRAY_ICON_PATH if os.path.exists(TRAY_ICON_PATH) else ICON_PATH
@@ -292,7 +297,8 @@ class EasyThereDesktop:
         return False
 
     def on_create_popup(self, _webview, navigation_action):
-        uri = navigation_action.get_request().get_uri() or ""
+        request = navigation_action.get_request()
+        uri = request.get_uri() if request else ""
         if uri and uri.startswith(("http://", "https://")) and not is_allowed_host(uri):
             open_external(uri)
             return None
@@ -305,18 +311,27 @@ class EasyThereDesktop:
             popup.set_icon_from_file(ICON_PATH)
 
         popup_view = WebKit2.WebView.new_with_related_view(_webview)
-        popup_view.set_settings(self.settings)
         popup.add(popup_view)
+
+        closed = {"done": False}
+
+        def close_popup():
+            if closed["done"]:
+                return False
+            closed["done"] = True
+            if popup in self.popup_windows:
+                self.popup_windows.remove(popup)
+            popup.destroy()
+            return False
 
         def on_ready(_view):
             popup.show_all()
 
         def on_close(_view):
-            if popup in self.popup_windows:
-                self.popup_windows.remove(popup)
-            popup.destroy()
+            GLib.idle_add(close_popup)
 
         def on_destroy(_win):
+            closed["done"] = True
             if popup in self.popup_windows:
                 self.popup_windows.remove(popup)
 
