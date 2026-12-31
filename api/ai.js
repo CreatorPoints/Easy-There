@@ -121,13 +121,13 @@ async function performWebSearch(query) {
     return results.slice(0, 7);
 }
 
-function formatSchedule(todayStr, manual, gcal) {
+function formatSchedule(todayStr, manual, gcal, includeIds) {
     const combined = {};
     const todayDate = new Date(todayStr || Date.now());
     const pastCutoff = new Date(todayDate);
-    pastCutoff.setDate(pastCutoff.getDate() - 7);
+    pastCutoff.setDate(pastCutoff.getDate() - 1);
     const futureCutoff = new Date(todayDate);
-    futureCutoff.setDate(futureCutoff.getDate() + 45);
+    futureCutoff.setDate(futureCutoff.getDate() + 7);
 
     const pastIso = pastCutoff.toISOString().slice(0, 10);
     const futureIso = futureCutoff.toISOString().slice(0, 10);
@@ -137,13 +137,11 @@ function formatSchedule(todayStr, manual, gcal) {
             if (date < pastIso || date > futureIso) continue;
             if (!combined[date]) combined[date] = [];
             if (Array.isArray(list)) {
-                list.forEach(item => {
-                    const idPart = item && item.id ? `[id:${item.id}] ` : '';
-                    const title = typeof item === 'string' ? item : (item.title || item.text || 'Event');
+                list.slice(0, 8).forEach(item => {
+                    const idPart = includeIds && sourceName === 'Manual' && item && item.id ? `[${item.id}] ` : '';
+                    const title = (typeof item === 'string' ? item : (item.title || item.text || 'Event')).slice(0, 50);
                     const time = typeof item === 'string' ? 'All Day' : (item.time || 'All Day');
-                    const tz = item && item.timezone ? ` ${item.timezone}` : '';
-                    const rec = item && item.recurrence && item.recurrence !== 'none' ? ` [${item.recurrence}]` : '';
-                    combined[date].push(`${idPart}[${time}${tz}] ${title}${rec} (${sourceName})`);
+                    combined[date].push(`${idPart}${time} ${title}`);
                 });
             }
         }
@@ -153,87 +151,68 @@ function formatSchedule(todayStr, manual, gcal) {
     addEvents(gcal, 'GCal');
 
     const sortedDates = Object.keys(combined).sort();
-    if (sortedDates.length === 0) return 'No events in window.';
+    if (sortedDates.length === 0) return 'None.';
 
     return sortedDates.map(d => {
-        const tag = d === todayStr ? `${d} (TODAY)` : d;
-        return `${tag}: ${combined[d].join('; ')}`;
-    }).join('\n');
+        const tag = d === todayStr ? `${d}(T)` : d.slice(5);
+        return `${tag}:${combined[d].join('|')}`;
+    }).join('; ').slice(0, 700);
 }
 
 function formatTodos(list) {
     if (!Array.isArray(list) || list.length === 0) return 'None.';
-    return list.slice(0, 60).map(item => {
-        if (typeof item === 'string') return `[ ] ${item}`;
-        const st = item.completed ? '[x]' : '[ ]';
-        const idPart = item.id ? `(${item.id}) ` : '';
+    const open = list.filter(item => typeof item === 'string' || !item.completed);
+    const source = open.length > 0 ? open : list;
+    return source.slice(0, 20).map(item => {
+        if (typeof item === 'string') return item.slice(0, 60);
+        const idPart = item.id ? `${item.id}:` : '';
         const meta = [
-            item.priority && item.priority !== 'medium' ? item.priority : null,
-            item.dueDate ? `due ${item.dueDate}` : null,
-            item.recurrence && item.recurrence !== 'none' ? item.recurrence : null
-        ].filter(Boolean).join(', ');
-        return `${st} ${idPart}${item.text || ''}${meta ? ` [${meta}]` : ''}`;
-    }).join('; ');
+            item.priority === 'high' ? 'H' : null,
+            item.dueDate ? item.dueDate.slice(5) : null
+        ].filter(Boolean).join(',');
+        return `${idPart}${String(item.text || '').slice(0, 60)}${meta ? `[${meta}]` : ''}`;
+    }).join('; ').slice(0, 600);
 }
 
 function formatProjects(list) {
     if (!Array.isArray(list) || list.length === 0) return 'None.';
-    return list.filter(p => (p.status || 'active') !== 'archived').slice(0, 25).map(p => {
-        const title = p.title || p.name || 'Untitled';
-        const slugPart = p.slug ? `/projects/${p.slug}` : '';
+    return list.filter(p => (p.status || 'active') !== 'archived').slice(0, 10).map(p => {
+        const title = String(p.title || p.name || 'Untitled').slice(0, 50);
         const meta = [
-            slugPart,
+            p.slug || '',
             p.status || 'active',
-            `${p.priority || 'medium'} priority`,
-            p.dueDate ? `due ${p.dueDate}` : null,
-            Array.isArray(p.tags) && p.tags.length > 0 ? `tags: ${p.tags.join(', ')}` : null
-        ].filter(Boolean).join(' | ');
-        const desc = p.description ? ` (${p.description})` : '';
-        const links = p.links && typeof p.links === 'object'
-            ? [
-                p.links.repoUrl ? `Repo: ${p.links.repoUrl}` : null,
-                p.links.liveUrl ? `Live: ${p.links.liveUrl}` : null,
-                p.links.docsUrl ? `Docs: ${p.links.docsUrl}` : null
-            ].filter(Boolean).join(' | ')
-            : '';
-        const linksStr = links ? ` [Links: ${links}]` : '';
+            p.priority === 'high' ? 'high' : null,
+            p.dueDate ? `due ${p.dueDate}` : null
+        ].filter(Boolean).join('|');
+        const desc = p.description ? ` ${String(p.description).slice(0, 120)}` : '';
         const tasks = Array.isArray(p.tasks) ? p.tasks : [];
-        const taskStr = tasks.length > 0 ? ` [Tasks: ${tasks.map(t => {
-            const st = t.completed || t.status === 'done' ? '[x]' : (t.status === 'in_progress' ? '[~]' : '[ ]');
-            const extra = [
-                t.dueDate ? `due ${t.dueDate}` : null,
-                t.url ? `url: ${t.url}` : null,
-                t.notes ? `notes: ${String(t.notes).slice(0, 200)}` : null
-            ].filter(Boolean).join(', ');
-            return `${st} ${t.text}${extra ? ` (${extra})` : ''}`;
-        }).join('; ')}]` : '';
-        const notesSnippet = p.notes && typeof p.notes === 'string' && p.notes.trim() ? ` [Notes: ${p.notes.trim().slice(0, 3000)}]` : '';
-        return `${title} [${meta}]${desc}${linksStr}${taskStr}${notesSnippet}`;
-    }).join('\n');
+        const openTasks = tasks.filter(t => !t.completed && t.status !== 'done').slice(0, 8);
+        const taskStr = openTasks.length > 0 ? ` Tasks:${openTasks.map(t => String(t.text || '').slice(0, 50)).join(', ')}` : '';
+        const notesSnippet = p.notes && typeof p.notes === 'string' && p.notes.trim() ? ` Notes:${p.notes.trim().slice(0, 150)}` : '';
+        return `${title}[${meta}]${desc}${taskStr}${notesSnippet}`;
+    }).join('\n').slice(0, 900);
 }
 
 function formatNotes(list) {
     if (!Array.isArray(list) || list.length === 0) return 'None.';
-    return list.slice(0, 20).map(n => {
-        const folder = n.folder || 'General';
-        const tags = Array.isArray(n.tags) && n.tags.length ? ` [${n.tags.join(', ')}]` : '';
-        const snippet = String(n.content || '').trim().slice(0, 300);
-        return `- (${n.id || ''}) ${n.title || 'Untitled'} [${folder}]${tags}${snippet ? `: ${snippet}` : ''}`;
-    }).join('\n');
+    return list.slice(0, 8).map(n => {
+        const snippet = String(n.content || '').trim().slice(0, 90);
+        return `${n.id || ''}:${String(n.title || 'Untitled').slice(0, 40)}${snippet ? `-${snippet}` : ''}`;
+    }).join('; ').slice(0, 600);
 }
 
 function formatMemories(list) {
     if (!Array.isArray(list) || list.length === 0) return 'None.';
-    return list.slice(0, 50).map(m => `- ${typeof m === 'string' ? m.slice(0, 250) : String(m?.text || '').slice(0, 250)}`).join('\n');
+    return list.slice(0, 15).map(m => String(typeof m === 'string' ? m : (m?.text || '')).slice(0, 100)).join('; ').slice(0, 500);
 }
 
 function formatGitHub(gh) {
     if (!gh || !gh.username) return 'Disconnected.';
     const repos = Array.isArray(gh.repos) ? gh.repos : [];
-    const repoStr = repos.slice(0, 12).map(r => `${r.name}${r.private ? ' [private]' : ''} (${r.language || 'Code'}, ${r.stars || 0}★)`).join(', ');
+    const repoStr = repos.slice(0, 6).map(r => r.name).join(',');
     const issues = Array.isArray(gh.issues) ? gh.issues : [];
-    const issueStr = issues.length > 0 ? ` | Open Issues/PRs: ${issues.slice(0, 8).map(i => `${i.repo}#${i.number} ${i.title}`).join('; ')}` : '';
-    return `@${gh.username} repos: ${repoStr || 'none'}${issueStr}`;
+    const issueStr = issues.length > 0 ? ` Issues:${issues.slice(0, 5).map(i => `#${i.number} ${String(i.title || '').slice(0, 40)}`).join(',')}` : '';
+    return `@${gh.username} ${repoStr}${issueStr}`.slice(0, 400);
 }
 
 const META_MARKER = '```easythere-meta';
@@ -385,10 +364,11 @@ module.exports = async function handler(req, res) {
     const todayVal = currentDate || new Date().toISOString().slice(0, 10);
     const contextHintText = `${sanitizedPrompt} ${Array.isArray(history) ? history.slice(-2).map(h => h && h.content ? h.content : '').join(' ') : ''}`.toLowerCase();
 
-    const needsSchedule = /\b(calendar|event|meeting|schedule|agenda|today|tomorrow|yesterday|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|busy|free|time|reschedule|book|appointment|\d{4}-\d{2}-\d{2})\b/.test(contextHintText) || currentPage === 'Calendar';
-    const needsTodos = /\b(todo|to-do|todos|task|tasks|due|overdue|checklist|done|complete|priority|list)\b/.test(contextHintText) || currentPage === 'To-Do';
-    const needsProjects = /\b(project|projects|ysws|chronicles|hub|milestone|archive|repo|link|progress|status)\b/.test(contextHintText) || currentPage === 'Projects';
-    const needsNotes = /\b(note|notes|doc|docs|markdown|folder|write|summary)\b/.test(contextHintText) || currentPage === 'Notes';
+    const isReminderPrompt = /\b(remind|reminder|reminders|recurring)\b/i.test(sanitizedPrompt);
+    const needsSchedule = (!isReminderPrompt && /\b(calendar|event|meeting|schedule|agenda|today|tomorrow|yesterday|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|busy|free|reschedule|book|appointment|\d{4}-\d{2}-\d{2})\b/.test(contextHintText)) || currentPage === 'Calendar';
+    const needsTodos = /\b(todo|to-do|todos|task|tasks|due|overdue|checklist|done|complete|priority)\b/.test(contextHintText) || currentPage === 'To-Do';
+    const needsProjects = (!isReminderPrompt && /\b(project|projects|ysws|chronicles|hub|milestone|archive|repo|link|progress|status)\b/.test(contextHintText)) || currentPage === 'Projects';
+    const needsNotes = /\b(note|notes|doc|docs|markdown|folder|summary)\b/.test(contextHintText) || currentPage === 'Notes';
     const needsGithub = /\b(github|repo|repos|commit|commits|issue|issues|pr|pull request|code|branch)\b/.test(contextHintText);
     const needsDomain = /\b(hack ?club|ysws|blot|sprig|onboard|boreal|arcade|high seas|hcb)\b/.test(contextHintText);
     const needsActions = /\b(add|create|make|new|delete|remove|drop|mark|toggle|check|uncheck|complete|finish|update|edit|change|rename|move|reschedule|schedule|book|set|set up|remind|reminder|reminders|recurring|every|append|save|log|remember|forget|archive|write)\b/.test(sanitizedPrompt.toLowerCase()) || currentPage === 'Tasks';
@@ -399,7 +379,7 @@ module.exports = async function handler(req, res) {
         contextLines.push(`Mem: ${formatMemories(memories)}`);
     }
     if (needsSchedule) {
-        contextLines.push(`Sched: ${formatSchedule(todayVal, calendarEvents, gcalEvents)}`);
+        contextLines.push(`Sched: ${formatSchedule(todayVal, calendarEvents, gcalEvents, needsActions)}`);
     }
     if (needsTodos) {
         contextLines.push(`Todos: ${formatTodos(todos)}`);
@@ -435,7 +415,7 @@ Reply directly in Markdown. Omit any JSON or easythere-meta fence unless you gen
 
     const systemPrompt = `Easy There AI. ${personalityInstruction}
 Now: ${todayVal} ${currentDayOfWeek || ''} ${currentTime || ''} (${timezone || 'UTC'}) | Page: ${currentPage || 'Planner'}${selectedDate ? ` | Sel: ${selectedDate}` : ''}${domainLine}
-${contextLines.join('\n')}${webLine}
+${contextLines.join('\n').slice(0, 1600)}${webLine.slice(0, 800)}
 Use exact YYYY-MM-DD dates & IDs. Keep replies crisp in Markdown (cite URLs if web results used).${actionsSchema}`;
 
     const messages = [{ role: 'system', content: systemPrompt }];
