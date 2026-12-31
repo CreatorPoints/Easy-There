@@ -383,65 +383,66 @@ module.exports = async function handler(req, res) {
         : '';
 
     const todayVal = currentDate || new Date().toISOString().slice(0, 10);
-    const scheduleText = formatSchedule(todayVal, calendarEvents, gcalEvents);
-    const todosText = formatTodos(todos);
-    const projectsText = formatProjects(projects);
-    const notesText = formatNotes(notes);
-    const memoriesText = formatMemories(memories);
-    const githubText = formatGitHub(githubData);
+    const contextHintText = `${sanitizedPrompt} ${Array.isArray(history) ? history.slice(-2).map(h => h && h.content ? h.content : '').join(' ') : ''}`.toLowerCase();
 
-    const systemPrompt = `You are Easy There AI, assistant embedded in user's personal productivity workspace.
-Tone: ${personalityInstruction}
-Context: Date: ${todayVal} (${currentDayOfWeek || ''}), Time: ${currentTime || ''}, Timezone: ${timezone || 'UTC'}, Page: ${currentPage || 'Planner'}${selectedDate ? `, SelectedDate: ${selectedDate}` : ''}
+    const needsSchedule = /\b(calendar|event|meeting|schedule|agenda|today|tomorrow|yesterday|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|busy|free|time|reschedule|book|appointment|\d{4}-\d{2}-\d{2})\b/.test(contextHintText) || currentPage === 'Calendar';
+    const needsTodos = /\b(todo|to-do|todos|task|tasks|due|overdue|checklist|done|complete|priority|list)\b/.test(contextHintText) || currentPage === 'To-Do';
+    const needsProjects = /\b(project|projects|ysws|chronicles|hub|milestone|archive|repo|link|progress|status)\b/.test(contextHintText) || currentPage === 'Projects';
+    const needsNotes = /\b(note|notes|doc|docs|markdown|folder|write|summary)\b/.test(contextHintText) || currentPage === 'Notes';
+    const needsGithub = /\b(github|repo|repos|commit|commits|issue|issues|pr|pull request|code|branch)\b/.test(contextHintText);
+    const needsDomain = /\b(hack ?club|ysws|blot|sprig|onboard|boreal|arcade|high seas|hcb)\b/.test(contextHintText);
+    const needsActions = /\b(add|create|make|new|delete|remove|drop|mark|toggle|check|uncheck|complete|finish|update|edit|change|rename|move|reschedule|schedule|book|set|append|save|log|remember|forget|archive|write)\b/.test(sanitizedPrompt.toLowerCase());
+    const anySpecificStore = needsSchedule || needsTodos || needsProjects || needsNotes || needsGithub;
 
-Domain Knowledge:
-- Hack Club: global nonprofit for high school coders founded by Zach Latta.
-- YSWS ("You Ship, We Ship"): ship real projects, get free hardware/grants. Programs: Blot, Sprig, OnBoard, Boreal, Nest, Arcade & High Seas, Juice, Outernet, Hack Club Bank.
+    const contextLines = [];
+    if (Array.isArray(memories) && memories.length > 0) {
+        contextLines.push(`Mem: ${formatMemories(memories)}`);
+    }
+    if (needsSchedule) {
+        contextLines.push(`Sched: ${formatSchedule(todayVal, calendarEvents, gcalEvents)}`);
+    }
+    if (needsTodos) {
+        contextLines.push(`Todos: ${formatTodos(todos)}`);
+    }
+    if (needsProjects) {
+        contextLines.push(`Projects: ${formatProjects(projects)}`);
+    }
+    if (needsNotes) {
+        contextLines.push(`Notes: ${formatNotes(notes)}`);
+    }
+    if (needsGithub) {
+        contextLines.push(`GitHub: ${formatGitHub(githubData)}`);
+    }
+    if (!anySpecificStore) {
+        const todoCount = Array.isArray(todos) ? todos.filter(t => t && !t.completed).length : 0;
+        const projCount = Array.isArray(projects) ? projects.filter(p => (p?.status || 'active') !== 'archived').length : 0;
+        const noteCount = Array.isArray(notes) ? notes.length : 0;
+        contextLines.push(`Counts: ${todoCount} open todos, ${projCount} active projects, ${noteCount} notes`);
+    }
 
-User State:
-- Memories: ${memoriesText}
-- Schedule (-7d/+45d): ${scheduleText}
-- To-Dos: ${todosText}
-- Projects: ${projectsText}
-- Notes: ${notesText}
-- GitHub: ${githubText}
-${webSearchText ? `\nLive Search Results:\n${webSearchText}\n` : ''}
-Rules:
-1. Write your complete Markdown reply directly first (never wrap the whole reply in JSON). Supports lists, tables, code blocks, LaTeX ($math$, $$math$$), and Mermaid (\`\`\`mermaid).
-2. At the very end of your response, append a single metadata block using this exact fence:
+    const actionsSchema = needsActions ? `
+When executing workspace changes or saving/forgetting memory, append at the very end:
 \`\`\`easythere-meta
-{
-  "actions": [],
-  "chatTitle": "Concise 2-5 word topic title",
-  "newMemory": null,
-  "forgetMemory": null,
-  "webSearchUsed": false
-}
+{"actions":[],"newMemory":null,"forgetMemory":null}
 \`\`\`
-Allowed "actions" items:
-- {"type": "create_todo", "text": "...", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD", "recurrence": "none|daily|weekly|monthly"}
-- {"type": "toggle_todo", "id": "todo_...", "text": "...", "completed": true}
-- {"type": "update_todo", "id": "todo_...", "text": "...", "priority": "high", "dueDate": "YYYY-MM-DD"}
-- {"type": "delete_todo", "id": "todo_..."}
-- {"type": "create_event", "title": "...", "date": "YYYY-MM-DD", "time": "HH:MM AM/PM - HH:MM AM/PM", "startMinutes": 540, "endMinutes": 600, "recurrence": "none|daily|weekly|monthly", "notes": "..."}
-- {"type": "update_event", "id": "evt_...", "date": "YYYY-MM-DD", "title": "...", "time": "...", "startMinutes": 540, "endMinutes": 600}
-- {"type": "delete_event", "id": "evt_...", "date": "YYYY-MM-DD"}
-- {"type": "create_project", "title": "...", "description": "...", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD", "tags": ["..."]}
-- {"type": "update_project", "project": "slug-or-title", "status": "planning|active|paused|completed|archived", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD", "appendNotes": "..."}
-- {"type": "add_project_task", "project": "slug-or-title", "text": "...", "priority": "low|medium|high", "dueDate": "YYYY-MM-DD"}
-- {"type": "toggle_project_task", "project": "slug-or-title", "task": "task-id-or-text", "completed": true}
-- {"type": "create_note", "title": "...", "folder": "...", "tags": ["..."], "content": "..."}
-3. Questions: Answer directly and thoroughly using schedule, to-dos, projects (including links, tasks, notes), notes, or GitHub. Resolve pronouns from history.
-4. Multi-step Actions: Emit all needed actions in "actions" (or [] if none). Use exact YYYY-MM-DD dates and prefer IDs shown above.
-5. Memory: Extract durable user facts/preferences into "newMemory" or remove via "forgetMemory".
-6. Cite web search URLs when used and set "webSearchUsed": true.`;
+Action types: create_todo(text,priority,dueDate,recurrence) | toggle_todo(id,text,completed) | update_todo(id,text,priority,dueDate) | delete_todo(id) | create_event(title,date,time,startMinutes,endMinutes,recurrence,notes) | update_event(id,date,title,time,startMinutes,endMinutes) | delete_event(id,date) | create_project(title,description,priority,dueDate,tags) | update_project(project,status,priority,dueDate,appendNotes) | add_project_task(project,text,priority,dueDate) | toggle_project_task(project,task,completed) | create_note(title,folder,tags,content).
+If no action/memory change is needed, omit the fence completely.` : `
+Reply directly in Markdown. Omit any JSON or easythere-meta fence unless you genuinely need to save/forget a user fact.`;
+
+    const domainLine = needsDomain ? `\nHack Club YSWS = "You Ship, We Ship" teen coding programs.` : '';
+    const webLine = webSearchText ? `\nWeb:\n${webSearchText}` : '';
+
+    const systemPrompt = `Easy There AI. ${personalityInstruction}
+Now: ${todayVal} ${currentDayOfWeek || ''} ${currentTime || ''} (${timezone || 'UTC'}) | Page: ${currentPage || 'Planner'}${selectedDate ? ` | Sel: ${selectedDate}` : ''}${domainLine}
+${contextLines.join('\n')}${webLine}
+Use exact YYYY-MM-DD dates & IDs. Keep replies crisp in Markdown (cite URLs if web results used).${actionsSchema}`;
 
     const messages = [{ role: 'system', content: systemPrompt }];
 
     if (Array.isArray(history)) {
-        history.slice(-16).forEach(h => {
+        history.slice(-8).forEach(h => {
             if (h && (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string') {
-                messages.push({ role: h.role, content: h.content.slice(0, 1500) });
+                messages.push({ role: h.role, content: h.content.slice(0, 600) });
             }
         });
     }
