@@ -391,7 +391,7 @@ module.exports = async function handler(req, res) {
     const needsNotes = /\b(note|notes|doc|docs|markdown|folder|write|summary)\b/.test(contextHintText) || currentPage === 'Notes';
     const needsGithub = /\b(github|repo|repos|commit|commits|issue|issues|pr|pull request|code|branch)\b/.test(contextHintText);
     const needsDomain = /\b(hack ?club|ysws|blot|sprig|onboard|boreal|arcade|high seas|hcb)\b/.test(contextHintText);
-    const needsActions = /\b(add|create|make|new|delete|remove|drop|mark|toggle|check|uncheck|complete|finish|update|edit|change|rename|move|reschedule|schedule|book|set|append|save|log|remember|forget|archive|write)\b/.test(sanitizedPrompt.toLowerCase());
+    const needsActions = /\b(add|create|make|new|delete|remove|drop|mark|toggle|check|uncheck|complete|finish|update|edit|change|rename|move|reschedule|schedule|book|set|set up|remind|reminder|reminders|recurring|every|append|save|log|remember|forget|archive|write)\b/.test(sanitizedPrompt.toLowerCase()) || currentPage === 'Tasks';
     const anySpecificStore = needsSchedule || needsTodos || needsProjects || needsNotes || needsGithub;
 
     const contextLines = [];
@@ -425,7 +425,8 @@ When executing workspace changes or saving/forgetting memory, append at the very
 \`\`\`easythere-meta
 {"actions":[],"newMemory":null,"forgetMemory":null}
 \`\`\`
-Action types: create_todo(text,priority,dueDate,recurrence) | toggle_todo(id,text,completed) | update_todo(id,text,priority,dueDate) | delete_todo(id) | create_event(title,date,time,startMinutes,endMinutes,recurrence,notes) | update_event(id,date,title,time,startMinutes,endMinutes) | delete_event(id,date) | create_project(title,description,priority,dueDate,tags) | update_project(project,status,priority,dueDate,appendNotes) | add_project_task(project,text,priority,dueDate) | toggle_project_task(project,task,completed) | create_note(title,folder,tags,content).
+Action types: create_todo(text,priority,dueDate,recurrence) | toggle_todo(id,text,completed) | update_todo(id,text,priority,dueDate) | delete_todo(id) | create_reminder(title,scheduleType[daily|weekly|monthly|dates],daysOfWeek[0=Sun..6=Sat],dayOfMonth,dates,time[24h HH:MM],notes) | create_event(title,date,time,startMinutes,endMinutes,recurrence,notes) | update_event(id,date,title,time,startMinutes,endMinutes) | delete_event(id,date) | create_project(title,description,priority,dueDate,tags) | update_project(project,status,priority,dueDate,appendNotes) | add_project_task(project,text,priority,dueDate) | toggle_project_task(project,task,completed) | create_note(title,folder,tags,content).
+For recurring/weekly/daily/monthly reminders on the Tasks page, ALWAYS emit create_reminder. Never claim you created/updated something without emitting the easythere-meta fence.
 If no action/memory change is needed, omit the fence completely.` : `
 Reply directly in Markdown. Omit any JSON or easythere-meta fence unless you genuinely need to save/forget a user fact.`;
 

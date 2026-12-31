@@ -97,11 +97,13 @@
         let events = readJson("easy_there_calendar_events", {});
         let projects = readJson("easy_there_projects", []);
         let notes = readJson("easy_there_notes", []);
+        let reminders = readJson("easy_there_reminders", []);
 
         let todosDirty = false;
         let eventsDirty = false;
         let projectsDirty = false;
         let notesDirty = false;
+        let remindersDirty = false;
 
         actions.forEach(function(act) {
             if (!act || typeof act !== "object") return;
@@ -277,6 +279,39 @@
                 });
                 notesDirty = true;
                 badges.push(`Created Note: "${title}"`);
+            } else if (type === "create_reminder" && act.title) {
+                const title = String(act.title).trim();
+                if (!title) return;
+                const scheduleType = ["daily", "weekly", "monthly", "dates"].includes(act.scheduleType) ? act.scheduleType : "weekly";
+                const daysOfWeek = Array.isArray(act.daysOfWeek)
+                    ? Array.from(new Set(act.daysOfWeek.map(Number).filter(function(n) { return Number.isInteger(n) && n >= 0 && n <= 6; }))).sort(function(a, b) { return a - b; })
+                    : [];
+                const dayOfMonth = Number.isInteger(Number(act.dayOfMonth)) && Number(act.dayOfMonth) >= 1 && Number(act.dayOfMonth) <= 31
+                    ? Number(act.dayOfMonth)
+                    : 1;
+                const dates = Array.isArray(act.dates)
+                    ? act.dates.map(function(d) { return String(d || "").trim(); }).filter(function(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); })
+                    : [];
+                const time = /^\d{1,2}:\d{2}$/.test(String(act.time || "").trim())
+                    ? String(act.time).trim().padStart(5, "0")
+                    : "";
+                reminders.push({
+                    id: makeClientId("rem"),
+                    title: title,
+                    scheduleType: scheduleType,
+                    daysOfWeek: scheduleType === "weekly" ? daysOfWeek : [],
+                    dayOfMonth: scheduleType === "monthly" ? dayOfMonth : 1,
+                    dates: scheduleType === "dates" ? dates : [],
+                    time: time,
+                    notes: String(act.notes || "").trim(),
+                    url: "",
+                    enabled: true,
+                    lastCompletedDate: "",
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString()
+                });
+                remindersDirty = true;
+                badges.push(`Created Reminder: "${title}"`);
             }
         });
 
@@ -317,6 +352,13 @@
                 window.EasyThereFirebase.syncNotesToCloud(notes);
             }
             if (window.EasyThereNotes && window.EasyThereNotes.reload) window.EasyThereNotes.reload();
+        }
+        if (remindersDirty) {
+            writeJson("easy_there_reminders", reminders);
+            if (window.EasyThereFirebase && window.EasyThereFirebase.syncRemindersToCloud) {
+                window.EasyThereFirebase.syncRemindersToCloud(reminders);
+            }
+            if (window.EasyThereTasks && window.EasyThereTasks.reload) window.EasyThereTasks.reload();
         }
 
         return badges;

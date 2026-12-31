@@ -39,6 +39,9 @@
 
     function getCurrentPage() {
         const path = window.location.pathname.toLowerCase();
+        if (path.includes("tasks")) return "Tasks";
+        if (path.includes("timetable")) return "Timetable";
+        if (path.includes("screentime")) return "Screen Time";
         if (path.includes("calendar")) return "Calendar";
         if (path.includes("integration")) return "Integrations";
         if (path.includes("project")) return "Projects";
@@ -495,20 +498,33 @@
                 : (data && data.action ? [data.action] : []);
 
             let pendingDestructive = [];
+            let actionBadges = [];
             if (actionsList.length > 0 && window.EasyThereAiActions) {
                 if (window.EasyThereAiActions.partitionActions) {
                     const split = window.EasyThereAiActions.partitionActions(actionsList);
                     if (split.safe.length > 0) {
-                        window.EasyThereAiActions.executeActions(split.safe);
+                        actionBadges = window.EasyThereAiActions.executeActions(split.safe) || [];
                     }
                     pendingDestructive = split.destructive;
                 } else if (window.EasyThereAiActions.executeActions) {
-                    window.EasyThereAiActions.executeActions(actionsList);
+                    actionBadges = window.EasyThereAiActions.executeActions(actionsList) || [];
                 }
             }
 
             const responseMessage = accumulatedText || "Done.";
             showResponse(responseMessage, false);
+
+            if (actionBadges.length > 0 && responseEl) {
+                const badgeWrap = document.createElement("div");
+                badgeWrap.style.cssText = "margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;";
+                actionBadges.forEach(function(label) {
+                    const pill = document.createElement("span");
+                    pill.style.cssText = "font-size:0.74rem;padding:3px 8px;border-radius:999px;background:rgba(74,222,128,0.14);border:1px solid rgba(74,222,128,0.4);color:#4ade80;";
+                    pill.textContent = label;
+                    badgeWrap.appendChild(pill);
+                });
+                responseEl.appendChild(badgeWrap);
+            }
 
             if (pendingDestructive.length > 0 && responseEl) {
                 const confirmWrap = document.createElement("div");
