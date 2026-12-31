@@ -41,7 +41,13 @@
 
     function isDestructiveAction(act) {
         if (!act || typeof act !== "object") return false;
-        if (act.type === "delete_todo" || act.type === "delete_event") return true;
+        if (
+            act.type === "delete_todo" ||
+            act.type === "delete_event" ||
+            act.type === "delete_reminder" ||
+            act.type === "delete_timetable_slot" ||
+            act.type === "delete_note"
+        ) return true;
         if (act.type === "update_project" && act.status === "archived") return true;
         return false;
     }
@@ -93,17 +99,22 @@
         const badges = [];
         const deletedTodoIds = [];
         const deletedEventIds = [];
+        const deletedNoteIds = [];
+        const deletedReminderIds = [];
+        const deletedTimetableIds = [];
         let todos = readJson("easy_there_todos", []);
         let events = readJson("easy_there_calendar_events", {});
         let projects = readJson("easy_there_projects", []);
         let notes = readJson("easy_there_notes", []);
         let reminders = readJson("easy_there_reminders", []);
+        let timetable = readJson("easy_there_timetable", []);
 
         let todosDirty = false;
         let eventsDirty = false;
         let projectsDirty = false;
         let notesDirty = false;
         let remindersDirty = false;
+        let timetableDirty = false;
 
         actions.forEach(function(act) {
             if (!act || typeof act !== "object") return;
@@ -312,6 +323,93 @@
                 });
                 remindersDirty = true;
                 badges.push(`Created Reminder: "${title}"`);
+            } else if (type === "update_reminder" && act.id) {
+                const target = reminders.find(function(r) { return r.id === act.id; });
+                if (target) {
+                    if (typeof act.title === "string" && act.title.trim()) target.title = act.title.trim();
+                    if (["daily", "weekly", "monthly", "dates"].includes(act.scheduleType)) target.scheduleType = act.scheduleType;
+                    if (Array.isArray(act.daysOfWeek)) target.daysOfWeek = act.daysOfWeek.map(Number).filter(function(n) { return n >= 0 && n <= 6; });
+                    if (Number.isInteger(Number(act.dayOfMonth))) target.dayOfMonth = Number(act.dayOfMonth);
+                    if (Array.isArray(act.dates)) target.dates = act.dates.filter(function(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); });
+                    if (typeof act.time === "string") target.time = act.time.trim();
+                    if (typeof act.notes === "string") target.notes = act.notes.trim();
+                    if (typeof act.enabled === "boolean") target.enabled = act.enabled;
+                    target.updatedAt = new Date().toISOString();
+                    remindersDirty = true;
+                    badges.push(`Updated Reminder: "${target.title}"`);
+                }
+            } else if (type === "toggle_reminder" && act.id) {
+                const target = reminders.find(function(r) { return r.id === act.id; });
+                if (target) {
+                    target.enabled = typeof act.enabled === "boolean" ? act.enabled : !(target.enabled !== false);
+                    target.updatedAt = new Date().toISOString();
+                    remindersDirty = true;
+                    badges.push(`${target.enabled ? "Enabled" : "Paused"} Reminder: "${target.title}"`);
+                }
+            } else if (type === "delete_reminder" && act.id) {
+                const prevLen = reminders.length;
+                reminders = reminders.filter(function(r) { return r.id !== act.id; });
+                if (reminders.length !== prevLen) {
+                    deletedReminderIds.push(act.id);
+                    remindersDirty = true;
+                    badges.push("Deleted Reminder");
+                }
+            } else if (type === "add_timetable_slot" && act.startTime && act.activity) {
+                const slot = {
+                    id: makeClientId("tt"),
+                    startTime: String(act.startTime).trim(),
+                    endTime: typeof act.endTime === "string" ? act.endTime.trim() : "",
+                    activity: String(act.activity).trim(),
+                    category: ["routine", "study", "break", "health", "meals", "leisure", "sleep"].includes(act.category) ? act.category : "routine",
+                    days: Array.isArray(act.days) ? act.days.map(Number).filter(function(n) { return n >= 0 && n <= 6; }) : [],
+                    notes: typeof act.notes === "string" ? act.notes.trim() : "",
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString()
+                };
+                timetable.push(slot);
+                timetableDirty = true;
+                badges.push(`Added Slot: "${slot.activity}"`);
+            } else if (type === "update_timetable_slot" && act.id) {
+                const slot = timetable.find(function(s) { return s.id === act.id; });
+                if (slot) {
+                    if (typeof act.startTime === "string") slot.startTime = act.startTime.trim();
+                    if (typeof act.endTime === "string") slot.endTime = act.endTime.trim();
+                    if (typeof act.activity === "string" && act.activity.trim()) slot.activity = act.activity.trim();
+                    if (["routine", "study", "break", "health", "meals", "leisure", "sleep"].includes(act.category)) slot.category = act.category;
+                    if (Array.isArray(act.days)) slot.days = act.days.map(Number).filter(function(n) { return n >= 0 && n <= 6; });
+                    if (typeof act.notes === "string") slot.notes = act.notes.trim();
+                    slot.updatedAt = new Date().toISOString();
+                    timetableDirty = true;
+                    badges.push(`Updated Slot: "${slot.activity}"`);
+                }
+            } else if (type === "delete_timetable_slot" && act.id) {
+                const prevLen = timetable.length;
+                timetable = timetable.filter(function(s) { return s.id !== act.id; });
+                if (timetable.length !== prevLen) {
+                    deletedTimetableIds.push(act.id);
+                    timetableDirty = true;
+                    badges.push("Deleted Timetable Slot");
+                }
+            } else if (type === "update_note" && act.id) {
+                const note = notes.find(function(n) { return n.id === act.id; });
+                if (note) {
+                    if (typeof act.title === "string" && act.title.trim()) note.title = act.title.trim();
+                    if (typeof act.folder === "string") note.folder = act.folder.trim() || "General";
+                    if (Array.isArray(act.tags)) note.tags = act.tags;
+                    if (typeof act.appendContent === "string") note.content = `${note.content || ""}\n\n${act.appendContent}`.trim();
+                    else if (typeof act.content === "string") note.content = act.content;
+                    note.updatedAt = new Date().toISOString();
+                    notesDirty = true;
+                    badges.push(`Updated Note: "${note.title}"`);
+                }
+            } else if (type === "delete_note" && act.id) {
+                const prevLen = notes.length;
+                notes = notes.filter(function(n) { return n.id !== act.id; });
+                if (notes.length !== prevLen) {
+                    deletedNoteIds.push(act.id);
+                    notesDirty = true;
+                    badges.push("Deleted Note");
+                }
             }
         });
 
@@ -351,6 +449,11 @@
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncNotesToCloud) {
                 window.EasyThereFirebase.syncNotesToCloud(notes);
             }
+            if (window.EasyThereFirebase && window.EasyThereFirebase.deleteNoteFromCloud) {
+                deletedNoteIds.forEach(function(id) {
+                    window.EasyThereFirebase.deleteNoteFromCloud(id);
+                });
+            }
             if (window.EasyThereNotes && window.EasyThereNotes.reload) window.EasyThereNotes.reload();
         }
         if (remindersDirty) {
@@ -358,7 +461,24 @@
             if (window.EasyThereFirebase && window.EasyThereFirebase.syncRemindersToCloud) {
                 window.EasyThereFirebase.syncRemindersToCloud(reminders);
             }
+            if (window.EasyThereFirebase && window.EasyThereFirebase.deleteReminderFromCloud) {
+                deletedReminderIds.forEach(function(id) {
+                    window.EasyThereFirebase.deleteReminderFromCloud(id);
+                });
+            }
             if (window.EasyThereTasks && window.EasyThereTasks.reload) window.EasyThereTasks.reload();
+        }
+        if (timetableDirty) {
+            writeJson("easy_there_timetable", timetable);
+            if (window.EasyThereFirebase && window.EasyThereFirebase.syncTimetableToCloud) {
+                window.EasyThereFirebase.syncTimetableToCloud(timetable);
+            }
+            if (window.EasyThereFirebase && window.EasyThereFirebase.deleteTimetableSlotFromCloud) {
+                deletedTimetableIds.forEach(function(id) {
+                    window.EasyThereFirebase.deleteTimetableSlotFromCloud(id);
+                });
+            }
+            if (window.EasyThereTimetable && window.EasyThereTimetable.reload) window.EasyThereTimetable.reload();
         }
 
         return badges;

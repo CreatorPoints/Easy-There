@@ -215,6 +215,59 @@ function formatGitHub(gh) {
     return `@${gh.username} ${repoStr}${issueStr}`.slice(0, 400);
 }
 
+function formatReminders(list) {
+    if (!Array.isArray(list) || list.length === 0) return 'None.';
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    return list.slice(0, 20).map(r => {
+        const type = r.scheduleType || 'daily';
+        let when = type;
+        if (type === 'weekly' && Array.isArray(r.daysOfWeek)) {
+            when = r.daysOfWeek.map(d => dayNames[Number(d)] || d).join(',');
+        } else if (type === 'monthly') {
+            when = `d${r.dayOfMonth || 1}`;
+        } else if (type === 'dates' && Array.isArray(r.dates)) {
+            when = r.dates.slice(0, 3).join(',');
+        }
+        const st = r.enabled === false ? '[paused]' : '';
+        return `${r.id || ''}:${String(r.title || '').slice(0, 50)}(${when}${r.time ? ` ${r.time}` : ''})${st}`;
+    }).join('; ').slice(0, 600);
+}
+
+function formatTimetable(list) {
+    if (!Array.isArray(list) || list.length === 0) return 'None.';
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    return list.slice().sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || ''))).slice(0, 25).map(s => {
+        const days = Array.isArray(s.days) && s.days.length > 0 && s.days.length < 7
+            ? `[${s.days.map(d => dayNames[Number(d)] || d).join(',')}]`
+            : '';
+        return `${s.id || ''}:${s.startTime || ''}${s.endTime ? `-${s.endTime}` : ''} ${String(s.activity || '').slice(0, 40)}${days}`;
+    }).join('; ').slice(0, 700);
+}
+
+function formatScreenTime(map, todayStr) {
+    if (!map || typeof map !== 'object') return 'None.';
+    const keys = Object.keys(map).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort().slice(-7);
+    if (keys.length === 0) return 'None.';
+    const fmt = secs => {
+        const t = Math.max(0, Math.floor(Number(secs) || 0));
+        if (t < 60) return `${t}s`;
+        const h = Math.floor(t / 3600);
+        const m = Math.floor((t % 3600) / 60);
+        return h > 0 ? (m > 0 ? `${h}h${m}m` : `${h}h`) : `${m}m`;
+    };
+    return keys.slice().reverse().map(date => {
+        const day = map[date];
+        if (!day || typeof day !== 'object') return '';
+        const apps = Object.entries(day.apps || {})
+            .sort((a, b) => Number(b[1]) - Number(a[1]))
+            .slice(0, 6)
+            .map(([app, secs]) => `${app}:${fmt(secs)}`)
+            .join(',');
+        const tag = date === todayStr ? `${date}(T)` : date.slice(5);
+        return `${tag}=${fmt(day.totalSeconds)}[${apps}]`;
+    }).filter(Boolean).join('; ').slice(0, 650);
+}
+
 const META_MARKER = '```easythere-meta';
 
 function pushStreamChunk(delta, state) {
@@ -316,6 +369,9 @@ module.exports = async function handler(req, res) {
         todos,
         projects,
         notes,
+        reminders,
+        timetable,
+        screentime,
         history,
         personality,
         customPersonality,
@@ -397,12 +453,15 @@ module.exports = async function handler(req, res) {
     const isReminderPrompt = /\b(remind|reminder|reminders|recurring)\b/i.test(sanitizedPrompt);
     const needsSchedule = (!isReminderPrompt && /\b(calendar|event|meeting|schedule|agenda|today|tomorrow|yesterday|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|busy|free|reschedule|book|appointment|\d{4}-\d{2}-\d{2})\b/.test(contextHintText)) || currentPage === 'Calendar';
     const needsTodos = /\b(todo|to-do|todos|task|tasks|due|overdue|checklist|done|complete|priority)\b/.test(contextHintText) || currentPage === 'To-Do';
+    const needsReminders = isReminderPrompt || /\b(tasks page|weekly|daily|monthly|habit|routine)\b/.test(contextHintText) || currentPage === 'Tasks';
+    const needsTimetable = /\b(timetable|routine|slot|slots|schedule|block|blocks|today|now|next|morning|afternoon|evening|night|study)\b/.test(contextHintText) || currentPage === 'Timetable';
+    const needsScreenTime = /\b(screen ?time|screentime|app usage|time spent|usage|hours on|how long on|most used|top app|brave|terminal|vs ?code|discord|slack)\b/.test(contextHintText) || currentPage === 'Screen Time';
     const needsProjects = (!isReminderPrompt && /\b(project|projects|ysws|chronicles|hub|milestone|archive|repo|link|progress|status)\b/.test(contextHintText)) || currentPage === 'Projects';
     const needsNotes = /\b(note|notes|doc|docs|markdown|folder|summary)\b/.test(contextHintText) || currentPage === 'Notes';
     const needsGithub = /\b(github|repo|repos|commit|commits|issue|issues|pr|pull request|code|branch)\b/.test(contextHintText);
     const needsDomain = /\b(hack ?club|ysws|blot|sprig|onboard|boreal|arcade|high seas|hcb)\b/.test(contextHintText);
-    const needsActions = /\b(add|create|make|new|delete|remove|drop|mark|toggle|check|uncheck|complete|finish|update|edit|change|rename|move|reschedule|schedule|book|set|set up|remind|reminder|reminders|recurring|every|append|save|log|remember|forget|archive|write)\b/.test(sanitizedPrompt.toLowerCase()) || currentPage === 'Tasks';
-    const anySpecificStore = needsSchedule || needsTodos || needsProjects || needsNotes || needsGithub;
+    const needsActions = /\b(add|create|make|new|delete|remove|drop|mark|toggle|check|uncheck|complete|finish|update|edit|change|rename|move|reschedule|schedule|book|set|set up|remind|reminder|reminders|recurring|every|append|save|log|remember|forget|archive|write|pause|resume|replace)\b/.test(sanitizedPrompt.toLowerCase()) || currentPage === 'Tasks';
+    const anySpecificStore = needsSchedule || needsTodos || needsReminders || needsTimetable || needsScreenTime || needsProjects || needsNotes || needsGithub;
 
     const contextLines = [];
     if (Array.isArray(memories) && memories.length > 0) {
@@ -413,6 +472,15 @@ module.exports = async function handler(req, res) {
     }
     if (needsTodos) {
         contextLines.push(`Todos: ${formatTodos(todos)}`);
+    }
+    if (needsReminders) {
+        contextLines.push(`Reminders: ${formatReminders(reminders)}`);
+    }
+    if (needsTimetable) {
+        contextLines.push(`Timetable: ${formatTimetable(timetable)}`);
+    }
+    if (needsScreenTime) {
+        contextLines.push(`ScreenTime: ${formatScreenTime(screentime, todayVal)}`);
     }
     if (needsProjects) {
         contextLines.push(`Projects: ${formatProjects(projects)}`);
@@ -425,9 +493,11 @@ module.exports = async function handler(req, res) {
     }
     if (!anySpecificStore) {
         const todoCount = Array.isArray(todos) ? todos.filter(t => t && !t.completed).length : 0;
+        const remCount = Array.isArray(reminders) ? reminders.filter(r => r && r.enabled !== false).length : 0;
+        const ttCount = Array.isArray(timetable) ? timetable.length : 0;
         const projCount = Array.isArray(projects) ? projects.filter(p => (p?.status || 'active') !== 'archived').length : 0;
         const noteCount = Array.isArray(notes) ? notes.length : 0;
-        contextLines.push(`Counts: ${todoCount} open todos, ${projCount} active projects, ${noteCount} notes`);
+        contextLines.push(`Counts: ${todoCount} open todos, ${remCount} reminders, ${ttCount} timetable slots, ${projCount} active projects, ${noteCount} notes`);
     }
 
     const actionsSchema = needsActions ? `
@@ -435,8 +505,8 @@ When executing workspace changes or saving/forgetting memory, append at the very
 \`\`\`easythere-meta
 {"actions":[],"newMemory":null,"forgetMemory":null}
 \`\`\`
-Action types: create_todo(text,priority,dueDate,recurrence) | toggle_todo(id,text,completed) | update_todo(id,text,priority,dueDate) | delete_todo(id) | create_reminder(title,scheduleType[daily|weekly|monthly|dates],daysOfWeek[0=Sun..6=Sat],dayOfMonth,dates,time[24h HH:MM],notes) | create_event(title,date,time,startMinutes,endMinutes,recurrence,notes) | update_event(id,date,title,time,startMinutes,endMinutes) | delete_event(id,date) | create_project(title,description,priority,dueDate,tags) | update_project(project,status,priority,dueDate,appendNotes) | add_project_task(project,text,priority,dueDate) | toggle_project_task(project,task,completed) | create_note(title,folder,tags,content).
-For recurring/weekly/daily/monthly reminders on the Tasks page, ALWAYS emit create_reminder. Never claim you created/updated something without emitting the easythere-meta fence.
+Action types: create_todo(text,priority,dueDate,recurrence) | toggle_todo(id,text,completed) | update_todo(id,text,priority,dueDate) | delete_todo(id) | create_reminder(title,scheduleType[daily|weekly|monthly|dates],daysOfWeek[0=Sun..6=Sat],dayOfMonth,dates,time[24h HH:MM],notes) | update_reminder(id,title,scheduleType,daysOfWeek,dayOfMonth,dates,time,notes,enabled) | toggle_reminder(id,enabled) | delete_reminder(id) | add_timetable_slot(startTime[24h HH:MM],endTime,activity,category[routine|study|break|health|meals|leisure|sleep],days[0=Sun..6=Sat],notes) | update_timetable_slot(id,startTime,endTime,activity,category,days,notes) | delete_timetable_slot(id) | create_event(title,date,time,startMinutes,endMinutes,recurrence,notes) | update_event(id,date,title,time,startMinutes,endMinutes) | delete_event(id,date) | create_project(title,description,priority,dueDate,tags) | update_project(project,status,priority,dueDate,appendNotes) | add_project_task(project,text,priority,dueDate) | toggle_project_task(project,task,completed) | create_note(title,folder,tags,content) | update_note(id,title,folder,tags,content,appendContent) | delete_note(id).
+Never claim you created/updated/deleted something without emitting the easythere-meta fence.
 If no action/memory change is needed, omit the fence completely.` : `
 Reply directly in Markdown. Omit any JSON or easythere-meta fence unless you genuinely need to save/forget a user fact.`;
 
@@ -445,7 +515,7 @@ Reply directly in Markdown. Omit any JSON or easythere-meta fence unless you gen
 
     const systemPrompt = `Easy There AI. ${personalityInstruction}
 Now: ${todayVal} ${currentDayOfWeek || ''} ${currentTime || ''} (${timezone || 'UTC'}) | Page: ${currentPage || 'Planner'}${selectedDate ? ` | Sel: ${selectedDate}` : ''}${domainLine}
-${contextLines.join('\n').slice(0, 1600)}${webLine.slice(0, 800)}
+${contextLines.join('\n').slice(0, 1800)}${webLine.slice(0, 800)}
 Use exact YYYY-MM-DD dates & IDs. Keep replies crisp in Markdown (cite URLs if web results used).${actionsSchema}`;
 
     const messages = [{ role: 'system', content: systemPrompt }];
