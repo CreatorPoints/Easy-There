@@ -1,4 +1,4 @@
-const CACHE_NAME = "easy-there-v11";
+const CACHE_NAME = "easy-there-v12";
 const STATIC_ASSETS = [
     "/",
     "/tasks",

@@ -5,6 +5,11 @@ const feedbackMsg = document.getElementById("gcal-feedback");
 
 const fbLoginBtn = document.getElementById("firebase-login-btn");
 const fbLogoutBtn = document.getElementById("firebase-logout-btn");
+const desktopLinkGenBtn = document.getElementById("desktop-link-gen-btn");
+const desktopLinkBox = document.getElementById("desktop-link-box");
+const desktopLinkCodeEl = document.getElementById("desktop-link-code");
+const desktopLinkExpiryEl = document.getElementById("desktop-link-expiry");
+let desktopLinkTimer = null;
 const fbStatusBadge = document.getElementById("firebase-status-badge");
 const fbFeedback = document.getElementById("firebase-feedback");
 
@@ -103,6 +108,7 @@ function updateFirebaseUI(user) {
         fbStatusBadge.textContent = "Signed In";
         fbStatusBadge.className = "status-badge connected";
         if (fbLoginBtn) fbLoginBtn.classList.add("hidden");
+        if (desktopLinkGenBtn) desktopLinkGenBtn.classList.remove("hidden");
         if (fbLogoutBtn) fbLogoutBtn.classList.remove("hidden");
         if (fbFeedback) {
             fbFeedback.textContent = `Connected as ${user.displayName || user.email}`;
@@ -112,11 +118,50 @@ function updateFirebaseUI(user) {
         fbStatusBadge.textContent = "Signed Out";
         fbStatusBadge.className = "status-badge disconnected";
         if (fbLoginBtn) fbLoginBtn.classList.remove("hidden");
+        if (desktopLinkGenBtn) desktopLinkGenBtn.classList.add("hidden");
+        if (desktopLinkBox) desktopLinkBox.classList.add("hidden");
+        if (desktopLinkTimer) {
+            clearInterval(desktopLinkTimer);
+            desktopLinkTimer = null;
+        }
         if (fbLogoutBtn) fbLogoutBtn.classList.add("hidden");
         if (fbFeedback) {
             fbFeedback.textContent = "";
         }
     }
+}
+
+if (desktopLinkGenBtn) {
+    desktopLinkGenBtn.addEventListener("click", async function() {
+        if (!window.EasyThereFirebase || !window.EasyThereFirebase.createDesktopLinkCode) return;
+        desktopLinkGenBtn.disabled = true;
+        try {
+            const data = await window.EasyThereFirebase.createDesktopLinkCode();
+            if (desktopLinkCodeEl) desktopLinkCodeEl.textContent = data.code;
+            if (desktopLinkBox) desktopLinkBox.classList.remove("hidden");
+            let left = Number(data.expiresInSeconds) || 120;
+            if (desktopLinkTimer) clearInterval(desktopLinkTimer);
+            const renderExpiry = function() {
+                if (!desktopLinkExpiryEl) return;
+                if (left <= 0) {
+                    desktopLinkExpiryEl.textContent = "Code expired. Generate a new one.";
+                    desktopLinkExpiryEl.style.color = "#f87171";
+                    clearInterval(desktopLinkTimer);
+                    desktopLinkTimer = null;
+                    return;
+                }
+                desktopLinkExpiryEl.textContent = `One-time code • expires in ${left}s`;
+                desktopLinkExpiryEl.style.color = "#a3a3a3";
+                left -= 1;
+            };
+            renderExpiry();
+            desktopLinkTimer = setInterval(renderExpiry, 1000);
+        } catch (err) {
+            renderSafeFeedbackMessage(fbFeedback, err.message, "#f87171");
+        } finally {
+            desktopLinkGenBtn.disabled = false;
+        }
+    });
 }
 
 if (connectBtn) {

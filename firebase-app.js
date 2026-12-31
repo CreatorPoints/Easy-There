@@ -664,6 +664,28 @@ function renderGlobalAuthUI(user) {
             wrap.appendChild(logoutBtn);
             container.appendChild(wrap);
         } else {
+            const wrap = document.createElement("div");
+            wrap.className = "auth-user-badge";
+
+            if (isDesktopWebView()) {
+                const linkBtn = document.createElement("button");
+                linkBtn.type = "button";
+                linkBtn.className = "auth-action-btn";
+                linkBtn.textContent = "Link Code";
+                linkBtn.addEventListener("click", async function() {
+                    const entered = window.prompt("Enter the 8-character code from Integrations → Link Desktop App:");
+                    if (!entered) return;
+                    linkBtn.disabled = true;
+                    try {
+                        await signInWithDesktopCode(entered);
+                    } catch (err) {
+                        window.alert(err && err.message ? err.message : "Failed to link desktop app.");
+                        linkBtn.disabled = false;
+                    }
+                });
+                wrap.appendChild(linkBtn);
+            }
+
             const loginBtn = document.createElement("button");
             loginBtn.type = "button";
             loginBtn.className = "auth-action-btn primary";
@@ -671,7 +693,8 @@ function renderGlobalAuthUI(user) {
             loginBtn.addEventListener("click", function() {
                 loginWithGoogle();
             });
-            container.appendChild(loginBtn);
+            wrap.appendChild(loginBtn);
+            container.appendChild(wrap);
         }
     });
 }
@@ -692,6 +715,38 @@ function loginWithGoogle() {
         }
         throw err;
     });
+}
+
+async function createDesktopLinkCode() {
+    const token = await getIdToken();
+    if (!token) throw new Error("Sign in with Google first.");
+    const res = await fetch("/api/desktop-link", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify({ action: "create" })
+    });
+    const data = await res.json().catch(function() { return {}; });
+    if (!res.ok || !data.code) {
+        throw new Error(data.error || "Failed to generate link code.");
+    }
+    return data;
+}
+
+async function signInWithDesktopCode(code) {
+    if (!auth) throw new Error("Auth not initialized");
+    const res = await fetch("/api/desktop-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "exchange", code: String(code || "").trim() })
+    });
+    const data = await res.json().catch(function() { return {}; });
+    if (!res.ok || !data.customToken) {
+        throw new Error(data.error || "Invalid or expired link code.");
+    }
+    return auth.signInWithCustomToken(data.customToken);
 }
 
 function logout() {
@@ -1199,6 +1254,8 @@ function disconnectGoogleCalendar() {
 window.EasyThereFirebase = {
     init: initFirebase,
     loginWithGoogle: loginWithGoogle,
+    createDesktopLinkCode: createDesktopLinkCode,
+    signInWithDesktopCode: signInWithDesktopCode,
     logout: logout,
     getIdToken: getIdToken,
     onUserChanged: onUserChanged,

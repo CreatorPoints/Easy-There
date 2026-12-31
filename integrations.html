@@ -70,9 +70,14 @@
                         <div class="integration-body">
                             <div class="integration-actions">
                                 <button type="button" id="firebase-login-btn" class="primary-btn">Sign In with Google</button>
+                                <button type="button" id="desktop-link-gen-btn" class="secondary-btn hidden">Link Desktop App</button>
                                 <button type="button" id="firebase-logout-btn" class="secondary-btn hidden">Sign Out</button>
                             </div>
                             <p id="firebase-feedback" class="feedback-msg"></p>
+                            <div id="desktop-link-box" class="hidden" style="margin-top: 10px;">
+                                <code id="desktop-link-code" style="font-size: 1.25rem; letter-spacing: 0.18em; padding: 6px 12px; border: 1px solid #333; border-radius: 8px; background: #111; color: #f5f5f5;"></code>
+                                <p id="desktop-link-expiry" class="feedback-msg" style="margin-top: 6px;"></p>
+                            </div>
                         </div>
                     </div>
                     <div class="integration-card" id="gcal-card">
