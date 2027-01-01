@@ -392,6 +392,76 @@ module.exports = async function handler(req, res) {
         githubData
     } = req.body || {};
 
+    if (action === 'group_tabs') {
+        const rawItems = Array.isArray(req.body?.items) ? req.body.items.slice(0, 60) : [];
+        const cleanItems = rawItems
+            .map(it => ({
+                title: String(it?.title || '').trim().slice(0, 120),
+                seconds: Math.max(0, Math.floor(Number(it?.seconds) || 0))
+            }))
+            .filter(it => it.title && it.seconds > 0);
+        if (cleanItems.length === 0) {
+            return res.status(400).json({ error: 'No titles to group' });
+        }
+        const listText = cleanItems.map((it, idx) => `${idx}: ${it.title} (${it.seconds}s)`).join('\n');
+        try {
+            const grpResp = await fetch('https://ai.hackclub.com/proxy/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${apiKey}`
+                },
+                body: JSON.stringify({
+                    model: FIXED_MODEL,
+                    max_tokens: 450,
+                    temperature: 0.2,
+                    messages: [
+                        {
+                            role: 'system',
+                            content: 'Group these window/tab titles into concise topic categories (e.g. "AI Chat", "YouTube", "Reddit", "Easy There", "Coding", "Research", "Social", "Other"). Assign EVERY index exactly once. Return ONLY valid JSON: {"groups":[{"name":"Category","indices":[0,1]}]}'
+                        },
+                        { role: 'user', content: listText }
+                    ]
+                })
+            });
+            if (!grpResp.ok) return res.status(502).json({ error: 'Grouping failed' });
+            const grpJson = await grpResp.json();
+            const content = String(grpJson?.choices?.[0]?.message?.content || '').trim();
+            const jsonMatch = content.match(/\{[\s\S]*\}/);
+            const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : { groups: [] };
+            const used = new Set();
+            const groups = [];
+            (Array.isArray(parsed.groups) ? parsed.groups : []).forEach(g => {
+                const name = String(g?.name || '').trim().slice(0, 40);
+                if (!name || !Array.isArray(g.indices)) return;
+                const indices = [];
+                g.indices.forEach(idx => {
+                    const n = Number(idx);
+                    if (Number.isInteger(n) && n >= 0 && n < cleanItems.length && !used.has(n)) {
+                        used.add(n);
+                        indices.push(n);
+                    }
+                });
+                if (indices.length > 0) {
+                    groups.push({
+                        name,
+                        titles: indices.map(n => cleanItems[n].title)
+                    });
+                }
+            });
+            const leftover = [];
+            for (let i = 0; i < cleanItems.length; i++) {
+                if (!used.has(i)) leftover.push(cleanItems[i].title);
+            }
+            if (leftover.length > 0) {
+                groups.push({ name: 'Other', titles: leftover });
+            }
+            return res.status(200).json({ groups });
+        } catch (e) {
+            return res.status(500).json({ error: 'Grouping error' });
+        }
+    }
+
     if (action === 'title') {
         const titlePrompt = typeof prompt === 'string' ? prompt.trim().slice(0, 300) : '';
         if (!titlePrompt) return res.status(400).json({ error: 'Prompt required' });

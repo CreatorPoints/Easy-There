@@ -5697,6 +5697,78 @@ h2 {
     opacity: 0.75;
 }
 
+.st-title-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 2px;
+}
+
+.st-group-ai-btn {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #2e2e2e;
+    background-color: #161616;
+    color: #e5e5e5;
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.st-group-ai-btn:hover:not(:disabled) {
+    background-color: #1f1f1f;
+    border-color: #404040;
+}
+
+.st-group-ai-btn.subtle {
+    background-color: transparent;
+    border-color: transparent;
+    color: #888888;
+}
+
+.st-group-ai-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.st-group-row {
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 4px 6px;
+    margin: 0 -6px;
+    width: calc(100% + 12px);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.st-group-row:hover {
+    background-color: #161616;
+}
+
+.st-group-name {
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: #e5e5e5;
+}
+
+.st-group-inner {
+    margin: -2px 0 6px 14px;
+    padding-left: 10px;
+    border-left: 1px solid #222222;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
 .st-app-top {
     display: flex;
     align-items: center;

@@ -89,6 +89,65 @@
 
     let selectedDate = getLocalDateIso();
     const expandedApps = new Set();
+    const expandedGroups = new Set();
+    const groupingBusy = new Set();
+
+    function getGroupsCacheKey(dateStr) {
+        return `easy_there_screentime_groups_${dateStr}`;
+    }
+
+    function loadGroupsCache(dateStr) {
+        try {
+            const raw = localStorage.getItem(getGroupsCacheKey(dateStr));
+            const parsed = raw ? JSON.parse(raw) : {};
+            return parsed && typeof parsed === "object" ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function saveGroupsCache(dateStr, cache) {
+        try {
+            localStorage.setItem(getGroupsCacheKey(dateStr), JSON.stringify(cache));
+        } catch (e) {}
+    }
+
+    async function runAiGrouping(appName, titleEntries) {
+        if (!window.EasyThereFirebase || !window.EasyThereFirebase.getIdToken) return;
+        const idToken = await window.EasyThereFirebase.getIdToken();
+        if (!idToken) {
+            window.alert("Sign in to use AI tab grouping.");
+            return;
+        }
+        groupingBusy.add(appName);
+        render();
+        try {
+            const items = titleEntries.map(function([title, seconds]) {
+                return { title: title, seconds: seconds };
+            });
+            const res = await fetch("/api/ai", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${idToken}`
+                },
+                body: JSON.stringify({ action: "group_tabs", items: items })
+            });
+            const data = await res.json().catch(function() { return {}; });
+            if (!res.ok || !Array.isArray(data.groups)) {
+                window.alert(data.error || "Unable to group tabs right now.");
+                return;
+            }
+            const cache = loadGroupsCache(selectedDate);
+            cache[appName] = data.groups;
+            saveGroupsCache(selectedDate, cache);
+        } catch (e) {
+            window.alert("Unable to connect to AI grouping service.");
+        } finally {
+            groupingBusy.delete(appName);
+            render();
+        }
+    }
     if (intervalSelect) {
         const initialInterval = loadInterval();
         intervalSelect.value = String(initialInterval);
@@ -327,38 +386,144 @@
                 const details = document.createElement("div");
                 details.className = "st-title-list";
                 const appTotalForPct = Math.max(1, secs);
-                titleEntries.forEach(function([titleText, tSecs]) {
-                    const tPct = Math.max(1, Math.round((tSecs / appTotalForPct) * 100));
-                    const tRow = document.createElement("div");
-                    tRow.className = "st-title-row";
+                const groupsCache = loadGroupsCache(selectedDate);
+                const appGroups = Array.isArray(groupsCache[appName]) ? groupsCache[appName] : null;
+                const isBusy = groupingBusy.has(appName);
 
-                    const tTop = document.createElement("div");
-                    tTop.className = "st-title-top";
+                const toolbar = document.createElement("div");
+                toolbar.className = "st-title-toolbar";
 
-                    const tName = document.createElement("span");
-                    tName.className = "st-title-name";
-                    tName.textContent = titleText;
-                    tName.title = titleText;
-
-                    const tStats = document.createElement("span");
-                    tStats.className = "st-title-stats";
-                    tStats.textContent = `${formatDuration(tSecs)} · ${tPct}%`;
-
-                    tTop.appendChild(tName);
-                    tTop.appendChild(tStats);
-
-                    const tBar = document.createElement("div");
-                    tBar.className = "st-title-track";
-                    const tFill = document.createElement("div");
-                    tFill.className = "st-title-fill";
-                    tFill.style.width = `${tPct}%`;
-                    tFill.style.backgroundColor = color;
-                    tBar.appendChild(tFill);
-
-                    tRow.appendChild(tTop);
-                    tRow.appendChild(tBar);
-                    details.appendChild(tRow);
+                const groupBtn = document.createElement("button");
+                groupBtn.type = "button";
+                groupBtn.className = "st-group-ai-btn";
+                groupBtn.disabled = isBusy;
+                groupBtn.textContent = isBusy ? "Grouping..." : (appGroups ? "Re-group with AI" : "Group with AI");
+                groupBtn.addEventListener("click", function(ev) {
+                    ev.stopPropagation();
+                    runAiGrouping(appName, titleEntries);
                 });
+                toolbar.appendChild(groupBtn);
+
+                if (appGroups) {
+                    const clearBtn = document.createElement("button");
+                    clearBtn.type = "button";
+                    clearBtn.className = "st-group-ai-btn subtle";
+                    clearBtn.textContent = "Show raw tabs";
+                    clearBtn.addEventListener("click", function(ev) {
+                        ev.stopPropagation();
+                        const next = loadGroupsCache(selectedDate);
+                        delete next[appName];
+                        saveGroupsCache(selectedDate, next);
+                        render();
+                    });
+                    toolbar.appendChild(clearBtn);
+                }
+                details.appendChild(toolbar);
+
+                if (appGroups && appGroups.length > 0) {
+                    const titleSecondsMap = new Map(titleEntries);
+                    const groupedRows = appGroups.map(function(g) {
+                        const matched = (Array.isArray(g.titles) ? g.titles : [])
+                            .filter(function(t) { return titleSecondsMap.has(t); })
+                            .map(function(t) { return [t, titleSecondsMap.get(t)]; })
+                            .sort(function(a, b) { return b[1] - a[1]; });
+                        const sumSecs = matched.reduce(function(acc, it) { return acc + it[1]; }, 0);
+                        return { name: g.name || "Other", entries: matched, secs: sumSecs };
+                    }).filter(function(g) { return g.entries.length > 0 && g.secs > 0; })
+                      .sort(function(a, b) { return b.secs - a.secs; });
+
+                    groupedRows.forEach(function(g) {
+                        const gKey = `${selectedDate}:${appName}:${g.name}`;
+                        const gOpen = expandedGroups.has(gKey);
+                        const gPct = Math.max(1, Math.round((g.secs / appTotalForPct) * 100));
+
+                        const gBtn = document.createElement("button");
+                        gBtn.type = "button";
+                        gBtn.className = "st-group-row";
+                        gBtn.addEventListener("click", function(ev) {
+                            ev.stopPropagation();
+                            if (expandedGroups.has(gKey)) expandedGroups.delete(gKey);
+                            else expandedGroups.add(gKey);
+                            render();
+                        });
+
+                        const gTop = document.createElement("div");
+                        gTop.className = "st-title-top";
+                        const gLeft = document.createElement("span");
+                        gLeft.className = "st-group-name";
+                        gLeft.textContent = `${gOpen ? "▾" : "▸"} ${g.name} (${g.entries.length})`;
+                        const gStats = document.createElement("span");
+                        gStats.className = "st-title-stats";
+                        gStats.textContent = `${formatDuration(g.secs)} · ${gPct}%`;
+                        gTop.appendChild(gLeft);
+                        gTop.appendChild(gStats);
+
+                        const gBar = document.createElement("div");
+                        gBar.className = "st-title-track";
+                        const gFill = document.createElement("div");
+                        gFill.className = "st-title-fill";
+                        gFill.style.width = `${gPct}%`;
+                        gFill.style.backgroundColor = color;
+                        gBar.appendChild(gFill);
+
+                        gBtn.appendChild(gTop);
+                        gBtn.appendChild(gBar);
+                        details.appendChild(gBtn);
+
+                        if (gOpen) {
+                            const innerList = document.createElement("div");
+                            innerList.className = "st-group-inner";
+                            g.entries.forEach(function([titleText, tSecs]) {
+                                const tRow = document.createElement("div");
+                                tRow.className = "st-title-top";
+                                const tName = document.createElement("span");
+                                tName.className = "st-title-name";
+                                tName.textContent = titleText;
+                                tName.title = titleText;
+                                const tStats = document.createElement("span");
+                                tStats.className = "st-title-stats";
+                                tStats.textContent = formatDuration(tSecs);
+                                tRow.appendChild(tName);
+                                tRow.appendChild(tStats);
+                                innerList.appendChild(tRow);
+                            });
+                            details.appendChild(innerList);
+                        }
+                    });
+                } else {
+                    titleEntries.forEach(function([titleText, tSecs]) {
+                        const tPct = Math.max(1, Math.round((tSecs / appTotalForPct) * 100));
+                        const tRow = document.createElement("div");
+                        tRow.className = "st-title-row";
+
+                        const tTop = document.createElement("div");
+                        tTop.className = "st-title-top";
+
+                        const tName = document.createElement("span");
+                        tName.className = "st-title-name";
+                        tName.textContent = titleText;
+                        tName.title = titleText;
+
+                        const tStats = document.createElement("span");
+                        tStats.className = "st-title-stats";
+                        tStats.textContent = `${formatDuration(tSecs)} · ${tPct}%`;
+
+                        tTop.appendChild(tName);
+                        tTop.appendChild(tStats);
+
+                        const tBar = document.createElement("div");
+                        tBar.className = "st-title-track";
+                        const tFill = document.createElement("div");
+                        tFill.className = "st-title-fill";
+                        tFill.style.width = `${tPct}%`;
+                        tFill.style.backgroundColor = color;
+                        tBar.appendChild(tFill);
+
+                        tRow.appendChild(tTop);
+                        tRow.appendChild(tBar);
+                        details.appendChild(tRow);
+                    });
+                }
                 row.appendChild(details);
             }
 
