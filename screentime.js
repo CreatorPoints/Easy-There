@@ -91,6 +91,8 @@
     const expandedApps = new Set();
     const expandedGroups = new Set();
     const groupingBusy = new Set();
+    const autoGroupCooldown = new Map();
+    const autoGroupTimers = new Map();
 
     function getGroupsCacheKey(dateStr) {
         return `easy_there_screentime_groups_${dateStr}`;
@@ -112,15 +114,42 @@
         } catch (e) {}
     }
 
-    async function runAiGrouping(appName, titleEntries) {
+    function hasUngroupedTitles(appGroups, titleEntries) {
+        if (!Array.isArray(titleEntries) || titleEntries.length === 0) return false;
+        if (!Array.isArray(appGroups) || appGroups.length === 0) return true;
+        const grouped = new Set();
+        appGroups.forEach(function(g) {
+            (Array.isArray(g && g.titles) ? g.titles : []).forEach(function(t) {
+                grouped.add(t);
+            });
+        });
+        return titleEntries.some(function([title]) { return !grouped.has(title); });
+    }
+
+    function scheduleAutoGrouping(dateStr, appName, titleEntries) {
+        const key = `${dateStr}:${appName}`;
+        if (groupingBusy.has(appName) || autoGroupTimers.has(key)) return;
+        const lastAttempt = autoGroupCooldown.get(key) || 0;
+        if (Date.now() - lastAttempt < 60000) return;
+
+        const timer = setTimeout(function() {
+            autoGroupTimers.delete(key);
+            if (groupingBusy.has(appName)) return;
+            autoGroupCooldown.set(key, Date.now());
+            runAiGrouping(appName, titleEntries, true);
+        }, 2500);
+        autoGroupTimers.set(key, timer);
+    }
+
+    async function runAiGrouping(appName, titleEntries, silent) {
         if (!window.EasyThereFirebase || !window.EasyThereFirebase.getIdToken) return;
         const idToken = await window.EasyThereFirebase.getIdToken();
         if (!idToken) {
-            window.alert("Sign in to use AI tab grouping.");
+            if (!silent) window.alert("Sign in to use AI tab grouping.");
             return;
         }
         groupingBusy.add(appName);
-        render();
+        if (!silent) render();
         try {
             const items = titleEntries.map(function([title, seconds]) {
                 return { title: title, seconds: seconds };
@@ -135,14 +164,14 @@
             });
             const data = await res.json().catch(function() { return {}; });
             if (!res.ok || !Array.isArray(data.groups)) {
-                window.alert(data.error || "Unable to group tabs right now.");
+                if (!silent) window.alert(data.error || "Unable to group tabs right now.");
                 return;
             }
             const cache = loadGroupsCache(selectedDate);
             cache[appName] = data.groups;
             saveGroupsCache(selectedDate, cache);
         } catch (e) {
-            window.alert("Unable to connect to AI grouping service.");
+            if (!silent) window.alert("Unable to connect to AI grouping service.");
         } finally {
             groupingBusy.delete(appName);
             render();
@@ -389,6 +418,11 @@
                 const groupsCache = loadGroupsCache(selectedDate);
                 const appGroups = Array.isArray(groupsCache[appName]) ? groupsCache[appName] : null;
                 const isBusy = groupingBusy.has(appName);
+                const rawOverride = groupsCache[`__raw_${appName}`] === true;
+
+                if (!rawOverride && hasUngroupedTitles(appGroups, titleEntries)) {
+                    scheduleAutoGrouping(selectedDate, appName, titleEntries);
+                }
 
                 const toolbar = document.createElement("div");
                 toolbar.className = "st-title-toolbar";
@@ -397,30 +431,34 @@
                 groupBtn.type = "button";
                 groupBtn.className = "st-group-ai-btn";
                 groupBtn.disabled = isBusy;
-                groupBtn.textContent = isBusy ? "Grouping..." : (appGroups ? "Re-group with AI" : "Group with AI");
+                groupBtn.textContent = isBusy ? "Grouping..." : (appGroups ? "Re-group" : "Group with AI");
                 groupBtn.addEventListener("click", function(ev) {
                     ev.stopPropagation();
-                    runAiGrouping(appName, titleEntries);
+                    const next = loadGroupsCache(selectedDate);
+                    delete next[`__raw_${appName}`];
+                    saveGroupsCache(selectedDate, next);
+                    runAiGrouping(appName, titleEntries, false);
                 });
                 toolbar.appendChild(groupBtn);
 
                 if (appGroups) {
-                    const clearBtn = document.createElement("button");
-                    clearBtn.type = "button";
-                    clearBtn.className = "st-group-ai-btn subtle";
-                    clearBtn.textContent = "Show raw tabs";
-                    clearBtn.addEventListener("click", function(ev) {
+                    const toggleRawBtn = document.createElement("button");
+                    toggleRawBtn.type = "button";
+                    toggleRawBtn.className = "st-group-ai-btn subtle";
+                    toggleRawBtn.textContent = rawOverride ? "Show groups" : "Show raw tabs";
+                    toggleRawBtn.addEventListener("click", function(ev) {
                         ev.stopPropagation();
                         const next = loadGroupsCache(selectedDate);
-                        delete next[appName];
+                        if (rawOverride) delete next[`__raw_${appName}`];
+                        else next[`__raw_${appName}`] = true;
                         saveGroupsCache(selectedDate, next);
                         render();
                     });
-                    toolbar.appendChild(clearBtn);
+                    toolbar.appendChild(toggleRawBtn);
                 }
                 details.appendChild(toolbar);
 
-                if (appGroups && appGroups.length > 0) {
+                if (!rawOverride && appGroups && appGroups.length > 0) {
                     const titleSecondsMap = new Map(titleEntries);
                     const groupedRows = appGroups.map(function(g) {
                         const matched = (Array.isArray(g.titles) ? g.titles : [])
