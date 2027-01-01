@@ -870,16 +870,14 @@
         const timer = setTimeout(function() {
             agentSyncTimers.delete(subName);
             const lastShown = agentSyncCooldown.get(subName) || 0;
-            if (Date.now() - lastShown < 10000) return;
+            if (Date.now() - lastShown < 3000) return;
             agentSyncCooldown.set(subName, Date.now());
             notify({
                 title: info.title,
                 body: info.body,
                 category: "agent",
                 url: info.url,
-                tag: `agent_sync_${subName}`,
-                silent: true,
-                inAppOnly: true
+                tag: `agent_sync_${subName}`
             });
         }, 2500);
 
