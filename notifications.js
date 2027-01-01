@@ -852,24 +852,17 @@
     const agentSyncTimers = new Map();
     const agentSyncCooldown = new Map();
 
-    function notifyAgentUpdate(subName, count) {
-        const labels = {
-            todos: "To-Do list synced",
-            projects: "Projects updated",
-            events: "Calendar updated",
-            notes: "Notes updated",
-            reminders: "Tasks updated",
-            timetable: "Timetable updated"
+    function notifyAgentUpdate(subName) {
+        const messages = {
+            todos: { title: "To-Do", body: "Your to-do list is up to date.", url: "/" },
+            projects: { title: "Projects", body: "Your projects have been updated.", url: "/projects" },
+            events: { title: "Calendar", body: "Your calendar is up to date.", url: "/calendar" },
+            notes: { title: "Notes", body: "Your notes have been updated.", url: "/notes" },
+            reminders: { title: "Tasks", body: "Your reminders are up to date.", url: "/tasks" },
+            timetable: { title: "Timetable", body: "Your schedule has been updated.", url: "/timetable" }
         };
-        const urls = {
-            todos: "/",
-            projects: "/projects",
-            events: "/calendar",
-            notes: "/notes",
-            reminders: "/tasks",
-            timetable: "/timetable"
-        };
-        if (!labels[subName]) return;
+        const info = messages[subName];
+        if (!info) return;
 
         const existingTimer = agentSyncTimers.get(subName);
         if (existingTimer) clearTimeout(existingTimer);
@@ -880,11 +873,13 @@
             if (Date.now() - lastShown < 10000) return;
             agentSyncCooldown.set(subName, Date.now());
             notify({
-                title: labels[subName],
-                body: `Remote update received (${count} item${count === 1 ? "" : "s"}).`,
+                title: info.title,
+                body: info.body,
                 category: "agent",
-                url: urls[subName],
-                tag: `agent_sync_${subName}`
+                url: info.url,
+                tag: `agent_sync_${subName}`,
+                silent: true,
+                inAppOnly: true
             });
         }, 2500);
 
