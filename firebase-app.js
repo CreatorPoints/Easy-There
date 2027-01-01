@@ -170,6 +170,25 @@ function normalizeScreenTimeDoc(doc) {
             if (name && val > 0) apps[name] = val;
         });
     }
+    const titles = {};
+    if (doc && doc.titles && typeof doc.titles === "object") {
+        Object.keys(doc.titles).forEach(function(appKey) {
+            const appName = String(appKey || "").trim().slice(0, 60);
+            const inner = doc.titles[appKey];
+            if (!appName || !inner || typeof inner !== "object") return;
+            const entries = Object.entries(inner)
+                .map(function([t, s]) {
+                    return [String(t || "").trim().slice(0, 120), Math.max(0, Math.floor(Number(s) || 0))];
+                })
+                .filter(function([t, s]) { return t && s > 0; })
+                .sort(function(a, b) { return b[1] - a[1]; })
+                .slice(0, 25);
+            if (entries.length > 0) {
+                titles[appName] = {};
+                entries.forEach(function([t, s]) { titles[appName][t] = s; });
+            }
+        });
+    }
     const hourly = Array.isArray(doc?.hourly) && doc.hourly.length === 24
         ? doc.hourly.map(function(n) { return Math.max(0, Math.floor(Number(n) || 0)); })
         : new Array(24).fill(0);
@@ -182,6 +201,7 @@ function normalizeScreenTimeDoc(doc) {
         date: date,
         totalSeconds: totalSeconds,
         apps: apps,
+        titles: titles,
         hourly: hourly,
         updatedAt: doc?.updatedAt || new Date().toISOString()
     };

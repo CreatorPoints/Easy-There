@@ -54,7 +54,22 @@ def normalize_app_name(raw_class):
     return clean[:40].title() if clean.islower() else clean[:40]
 
 
-def get_active_app_name():
+def normalize_window_title(raw_title, app_name):
+    title = re.sub(r"\s+", " ", str(raw_title or "")).strip()
+    if not title:
+        return ""
+    if app_name:
+        suffix_pat = re.compile(rf"\s*[-–—]\s*{re.escape(app_name)}(\s*[-–—]\s*.*)?$", re.IGNORECASE)
+        stripped = suffix_pat.sub("", title).strip()
+        if stripped:
+            title = stripped
+    for suffix in (" - Google Chrome", " - Visual Studio Code", " - Mozilla Firefox", " - Chromium"):
+        if title.endswith(suffix) and len(title) > len(suffix):
+            title = title[: -len(suffix)].strip()
+    return title[:120]
+
+
+def get_active_window_info():
     try:
         root_out = subprocess.check_output(
             ["xprop", "-root", "_NET_ACTIVE_WINDOW"],
@@ -64,7 +79,7 @@ def get_active_app_name():
         )
         m = re.search(r"0x[0-9a-fA-F]+", root_out)
         if not m or m.group(0) == "0x0":
-            return ""
+            return "", ""
         win_id = m.group(0)
         class_out = subprocess.check_output(
             ["xprop", "-id", win_id, "WM_CLASS"],
@@ -74,10 +89,30 @@ def get_active_app_name():
         )
         parts = re.findall(r'"([^"]+)"', class_out)
         if not parts:
-            return ""
-        return normalize_app_name(parts[-1])
+            return "", ""
+        app_name = normalize_app_name(parts[-1])
+        title = ""
+        try:
+            name_out = subprocess.check_output(
+                ["xprop", "-id", win_id, "_NET_WM_NAME", "WM_NAME"],
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+                text=True,
+            )
+            title_matches = re.findall(r'=\s*"((?:\\.|[^"\\])*)"', name_out)
+            if title_matches:
+                raw_title = title_matches[0].replace('\\"', '"').replace("\\\\", "\\")
+                title = normalize_window_title(raw_title, app_name)
+        except Exception:
+            title = ""
+        return app_name, title
     except Exception:
-        return ""
+        return "", ""
+
+
+def get_active_app_name():
+    app_name, _title = get_active_window_info()
+    return app_name
 
 
 class ScreenTimeTracker:
@@ -138,14 +173,31 @@ class ScreenTimeTracker:
                 "date": date_str,
                 "totalSeconds": 0,
                 "apps": {},
+                "titles": {},
                 "hourly": [0] * 24,
             }
             self.data[date_str] = bucket
         if not isinstance(bucket.get("apps"), dict):
             bucket["apps"] = {}
+        if not isinstance(bucket.get("titles"), dict):
+            bucket["titles"] = {}
         if not isinstance(bucket.get("hourly"), list) or len(bucket["hourly"]) != 24:
             bucket["hourly"] = [0] * 24
         return bucket
+
+    def _trim_titles(self, titles_map):
+        out = {}
+        for app_name, inner in (titles_map or {}).items():
+            if not isinstance(inner, dict):
+                continue
+            top = sorted(
+                ((str(t)[:120], int(s)) for t, s in inner.items() if t and int(s) > 0),
+                key=lambda kv: kv[1],
+                reverse=True,
+            )[:25]
+            if top:
+                out[str(app_name)[:60]] = dict(top)
+        return out
 
     def get_today_snapshot(self):
         date_str = datetime.now().strftime("%Y-%m-%d")
@@ -156,6 +208,7 @@ class ScreenTimeTracker:
                 "date": date_str,
                 "totalSeconds": int(bucket.get("totalSeconds", 0)),
                 "apps": dict(bucket.get("apps", {})),
+                "titles": self._trim_titles(bucket.get("titles", {})),
                 "hourly": [int(x) for x in bucket.get("hourly", [0] * 24)],
                 "updatedAt": datetime.utcnow().isoformat() + "Z",
             }
@@ -173,13 +226,14 @@ class ScreenTimeTracker:
                     "date": k,
                     "totalSeconds": int(b.get("totalSeconds", 0)),
                     "apps": dict(b.get("apps", {})),
+                    "titles": self._trim_titles(b.get("titles", {})),
                     "hourly": [int(x) for x in b.get("hourly", [0] * 24)],
                     "updatedAt": datetime.utcnow().isoformat() + "Z",
                 })
             return out
 
     def _tick(self, elapsed_seconds):
-        app_name = get_active_app_name()
+        app_name, win_title = get_active_window_info()
         if not app_name or elapsed_seconds <= 0:
             return
         now = datetime.now()
@@ -189,6 +243,12 @@ class ScreenTimeTracker:
             bucket = self._ensure_day(date_str)
             bucket["totalSeconds"] = int(bucket.get("totalSeconds", 0)) + elapsed_seconds
             bucket["apps"][app_name] = int(bucket["apps"].get(app_name, 0)) + elapsed_seconds
+            if win_title:
+                app_titles = bucket["titles"].get(app_name)
+                if not isinstance(app_titles, dict):
+                    app_titles = {}
+                    bucket["titles"][app_name] = app_titles
+                app_titles[win_title] = int(app_titles.get(win_title, 0)) + elapsed_seconds
             bucket["hourly"][hour] = int(bucket["hourly"][hour]) + elapsed_seconds
             self._dirty = True
             self._save()

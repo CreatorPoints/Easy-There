@@ -5615,6 +5615,88 @@ h2 {
     gap: 6px;
 }
 
+.st-app-header {
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 6px 8px;
+    margin: 0 -8px;
+    width: calc(100% + 16px);
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-family: inherit;
+    text-align: left;
+    cursor: default;
+    transition: background-color 0.15s ease;
+}
+
+.st-app-row.is-expandable .st-app-header {
+    cursor: pointer;
+}
+
+.st-app-row.is-expandable .st-app-header:hover {
+    background-color: #171717;
+}
+
+.st-app-caret {
+    font-size: 0.72rem;
+    color: #737373;
+}
+
+.st-title-list {
+    margin: 2px 0 6px 16px;
+    padding: 8px 12px;
+    border-left: 1px solid #262626;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.st-title-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.st-title-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.st-title-name {
+    font-size: 0.8rem;
+    color: #c7c7c7;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+.st-title-stats {
+    font-size: 0.72rem;
+    color: #737373;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.st-title-track {
+    width: 100%;
+    height: 4px;
+    background-color: #1a1a1a;
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.st-title-fill {
+    height: 100%;
+    border-radius: 999px;
+    opacity: 0.75;
+}
+
 .st-app-top {
     display: flex;
     align-items: center;

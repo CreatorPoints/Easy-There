@@ -88,6 +88,7 @@
     }
 
     let selectedDate = getLocalDateIso();
+    const expandedApps = new Set();
     if (intervalSelect) {
         const initialInterval = loadInterval();
         intervalSelect.value = String(initialInterval);
@@ -255,12 +256,32 @@
             return;
         }
 
+        const titlesMap = dayDoc && dayDoc.titles && typeof dayDoc.titles === "object" ? dayDoc.titles : {};
+
         apps.forEach(function([appName, secs], idx) {
             const pct = Math.max(1, Math.round((secs / total) * 100));
             const color = APP_COLORS[idx % APP_COLORS.length];
+            const appTitlesObj = titlesMap[appName] && typeof titlesMap[appName] === "object" ? titlesMap[appName] : {};
+            const titleEntries = Object.entries(appTitlesObj)
+                .map(function([t, s]) { return [t, Math.max(0, Number(s) || 0)]; })
+                .filter(function([t, s]) { return t && s > 0; })
+                .sort(function(a, b) { return b[1] - a[1]; });
+            const hasTitles = titleEntries.length > 0;
+            const isExpanded = hasTitles && expandedApps.has(appName);
 
             const row = document.createElement("div");
-            row.className = "st-app-row";
+            row.className = `st-app-row${hasTitles ? " is-expandable" : ""}${isExpanded ? " is-expanded" : ""}`;
+
+            const header = document.createElement("button");
+            header.type = "button";
+            header.className = "st-app-header";
+            if (!hasTitles) header.disabled = true;
+            header.addEventListener("click", function() {
+                if (!hasTitles) return;
+                if (expandedApps.has(appName)) expandedApps.delete(appName);
+                else expandedApps.add(appName);
+                render();
+            });
 
             const top = document.createElement("div");
             top.className = "st-app-top";
@@ -275,6 +296,13 @@
             nameEl.textContent = appName;
             nameGroup.appendChild(dot);
             nameGroup.appendChild(nameEl);
+
+            if (hasTitles) {
+                const caret = document.createElement("span");
+                caret.className = "st-app-caret";
+                caret.textContent = isExpanded ? "▾" : "▸";
+                nameGroup.appendChild(caret);
+            }
 
             const stats = document.createElement("span");
             stats.className = "st-app-stats";
@@ -291,8 +319,49 @@
             fill.style.backgroundColor = color;
             bar.appendChild(fill);
 
-            row.appendChild(top);
-            row.appendChild(bar);
+            header.appendChild(top);
+            header.appendChild(bar);
+            row.appendChild(header);
+
+            if (isExpanded) {
+                const details = document.createElement("div");
+                details.className = "st-title-list";
+                const appTotalForPct = Math.max(1, secs);
+                titleEntries.forEach(function([titleText, tSecs]) {
+                    const tPct = Math.max(1, Math.round((tSecs / appTotalForPct) * 100));
+                    const tRow = document.createElement("div");
+                    tRow.className = "st-title-row";
+
+                    const tTop = document.createElement("div");
+                    tTop.className = "st-title-top";
+
+                    const tName = document.createElement("span");
+                    tName.className = "st-title-name";
+                    tName.textContent = titleText;
+                    tName.title = titleText;
+
+                    const tStats = document.createElement("span");
+                    tStats.className = "st-title-stats";
+                    tStats.textContent = `${formatDuration(tSecs)} · ${tPct}%`;
+
+                    tTop.appendChild(tName);
+                    tTop.appendChild(tStats);
+
+                    const tBar = document.createElement("div");
+                    tBar.className = "st-title-track";
+                    const tFill = document.createElement("div");
+                    tFill.className = "st-title-fill";
+                    tFill.style.width = `${tPct}%`;
+                    tFill.style.backgroundColor = color;
+                    tBar.appendChild(tFill);
+
+                    tRow.appendChild(tTop);
+                    tRow.appendChild(tBar);
+                    details.appendChild(tRow);
+                });
+                row.appendChild(details);
+            }
+
             appsListEl.appendChild(row);
         });
     }
