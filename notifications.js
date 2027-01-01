@@ -464,8 +464,8 @@
         const url = sanitizeInternalOrHttpUrl(cfg.url || "/");
         const tag = cfg.tag ? String(cfg.tag) : "";
 
-        if (tag && seenKeys.has(tag)) return null;
-        if (tag) markKeySeen(tag);
+        if (tag && !tag.startsWith("agent_sync_") && seenKeys.has(tag)) return null;
+        if (tag && !tag.startsWith("agent_sync_")) markKeySeen(tag);
 
         const entry = {
             id: `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -849,6 +849,9 @@
         } catch (e) {}
     }
 
+    const agentSyncTimers = new Map();
+    const agentSyncCooldown = new Map();
+
     function notifyAgentUpdate(subName, count) {
         const labels = {
             todos: "To-Do list synced",
@@ -867,13 +870,25 @@
             timetable: "/timetable"
         };
         if (!labels[subName]) return;
-        notify({
-            title: labels[subName],
-            body: `Remote update received (${count} item${count === 1 ? "" : "s"}).`,
-            category: "agent",
-            url: urls[subName],
-            tag: ""
-        });
+
+        const existingTimer = agentSyncTimers.get(subName);
+        if (existingTimer) clearTimeout(existingTimer);
+
+        const timer = setTimeout(function() {
+            agentSyncTimers.delete(subName);
+            const lastShown = agentSyncCooldown.get(subName) || 0;
+            if (Date.now() - lastShown < 10000) return;
+            agentSyncCooldown.set(subName, Date.now());
+            notify({
+                title: labels[subName],
+                body: `Remote update received (${count} item${count === 1 ? "" : "s"}).`,
+                category: "agent",
+                url: urls[subName],
+                tag: `agent_sync_${subName}`
+            });
+        }, 2500);
+
+        agentSyncTimers.set(subName, timer);
     }
 
     window.EasyThereNotifications = {

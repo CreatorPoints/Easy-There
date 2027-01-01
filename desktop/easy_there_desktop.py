@@ -131,6 +131,7 @@ class EasyThereDesktop:
         self.start_hidden = start_hidden
         self.quitting = False
         self.popup_windows = []
+        self.active_notifications = {}
 
         ensure_private_dir(DATA_DIR)
         ensure_private_dir(CACHE_DIR)
@@ -225,6 +226,14 @@ class EasyThereDesktop:
 
     def send_native_notification(self, title, body):
         icon = ICON_PATH if os.path.exists(ICON_PATH) else "dialog-information"
+        existing = self.active_notifications.get(title)
+        if existing is not None:
+            try:
+                existing.update(title, body, icon)
+                existing.show()
+                return
+            except Exception:
+                pass
         n = Notify.Notification.new(title, body, icon)
         n.set_urgency(Notify.Urgency.NORMAL)
         try:
@@ -233,6 +242,7 @@ class EasyThereDesktop:
             pass
         try:
             n.show()
+            self.active_notifications[title] = n
         except Exception:
             pass
 
