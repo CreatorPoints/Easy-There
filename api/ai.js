@@ -258,14 +258,24 @@ function formatScreenTime(map, todayStr) {
     return keys.slice().reverse().map(date => {
         const day = map[date];
         if (!day || typeof day !== 'object') return '';
+        const titlesMap = day.titles && typeof day.titles === 'object' ? day.titles : {};
         const apps = Object.entries(day.apps || {})
             .sort((a, b) => Number(b[1]) - Number(a[1]))
             .slice(0, 6)
-            .map(([app, secs]) => `${app}:${fmt(secs)}`)
+            .map(([app, secs]) => {
+                const appTitles = titlesMap[app] && typeof titlesMap[app] === 'object'
+                    ? Object.entries(titlesMap[app])
+                        .sort((a, b) => Number(b[1]) - Number(a[1]))
+                        .slice(0, 4)
+                        .map(([t, ts]) => `${String(t).slice(0, 32)}:${fmt(ts)}`)
+                        .join('|')
+                    : '';
+                return `${app}:${fmt(secs)}${appTitles ? `{${appTitles}}` : ''}`;
+            })
             .join(',');
         const tag = date === todayStr ? `${date}(T)` : date.slice(5);
         return `${tag}=${fmt(day.totalSeconds)}[${apps}]`;
-    }).filter(Boolean).join('; ').slice(0, 650);
+    }).filter(Boolean).join('; ').slice(0, 950);
 }
 
 const META_MARKER = '```easythere-meta';

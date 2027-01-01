@@ -1344,16 +1344,31 @@ async function executeTool(name, args, ctx) {
             const data = d.data || {};
             const date = typeof data.date === 'string' ? data.date : d.id;
             const appsObj = data.apps && typeof data.apps === 'object' ? data.apps : {};
+            const titlesObj = data.titles && typeof data.titles === 'object' ? data.titles : {};
             const totalSeconds = Math.max(0, Math.floor(Number(data.totalSeconds) || Object.values(appsObj).reduce((a, b) => a + (Number(b) || 0), 0)));
             const apps = Object.entries(appsObj)
                 .map(([app, s]) => ({ app, seconds: Math.max(0, Math.floor(Number(s) || 0)) }))
                 .filter(x => x.seconds > 0)
                 .sort((a, b) => b.seconds - a.seconds)
-                .map(x => ({
-                    ...x,
-                    formatted: formatDur(x.seconds),
-                    percent: totalSeconds > 0 ? Math.round((x.seconds / totalSeconds) * 100) : 0
-                }));
+                .map(x => {
+                    const appTitlesRaw = titlesObj[x.app] && typeof titlesObj[x.app] === 'object' ? titlesObj[x.app] : {};
+                    const titles = Object.entries(appTitlesRaw)
+                        .map(([title, ts]) => ({ title: String(title || '').slice(0, 120), seconds: Math.max(0, Math.floor(Number(ts) || 0)) }))
+                        .filter(t => t.title && t.seconds > 0)
+                        .sort((a, b) => b.seconds - a.seconds)
+                        .slice(0, 15)
+                        .map(t => ({
+                            ...t,
+                            formatted: formatDur(t.seconds),
+                            percent: x.seconds > 0 ? Math.round((t.seconds / x.seconds) * 100) : 0
+                        }));
+                    return {
+                        ...x,
+                        formatted: formatDur(x.seconds),
+                        percent: totalSeconds > 0 ? Math.round((x.seconds / totalSeconds) * 100) : 0,
+                        titles
+                    };
+                });
             return {
                 date,
                 totalSeconds,
