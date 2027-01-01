@@ -417,7 +417,6 @@
                 const appTotalForPct = Math.max(1, secs);
                 const groupsCache = loadGroupsCache(selectedDate);
                 const appGroups = Array.isArray(groupsCache[appName]) ? groupsCache[appName] : null;
-                const isBusy = groupingBusy.has(appName);
                 const rawOverride = groupsCache[`__raw_${appName}`] === true;
 
                 if (!rawOverride && hasUngroupedTitles(appGroups, titleEntries)) {
@@ -426,20 +425,6 @@
 
                 const toolbar = document.createElement("div");
                 toolbar.className = "st-title-toolbar";
-
-                const groupBtn = document.createElement("button");
-                groupBtn.type = "button";
-                groupBtn.className = "st-group-ai-btn";
-                groupBtn.disabled = isBusy;
-                groupBtn.textContent = isBusy ? "Grouping..." : (appGroups ? "Re-group" : "Group with AI");
-                groupBtn.addEventListener("click", function(ev) {
-                    ev.stopPropagation();
-                    const next = loadGroupsCache(selectedDate);
-                    delete next[`__raw_${appName}`];
-                    saveGroupsCache(selectedDate, next);
-                    runAiGrouping(appName, titleEntries, false);
-                });
-                toolbar.appendChild(groupBtn);
 
                 if (appGroups) {
                     const toggleRawBtn = document.createElement("button");
@@ -455,8 +440,8 @@
                         render();
                     });
                     toolbar.appendChild(toggleRawBtn);
+                    details.appendChild(toolbar);
                 }
-                details.appendChild(toolbar);
 
                 if (!rawOverride && appGroups && appGroups.length > 0) {
                     const titleSecondsMap = new Map(titleEntries);
